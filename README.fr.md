@@ -1,0 +1,74 @@
+# Agents Panel pour OpenCode
+
+[English](README.md)
+
+Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher aux fichiers. Fonctionne avec les modèles locaux et hébergés.
+
+<p>
+  <img src="docs/panneau.png" width="800" alt="Le panneau Agents à côté d'une conversation">
+</p>
+<p>
+  <img src="docs/formulaire.png" width="800" alt="Le formulaire d'un agent : modèle, couleur et droits">
+</p>
+
+**[Voir la démo](docs/demo-fr.mp4)** (56 secondes, sans son)
+
+## Fonctions
+
+- **Liste des agents** : couleur, modèle, rôle et origine. Les agents intégrés et ceux de `opencode.json` sont là aussi.
+- **Un clic pour utiliser un agent** dans la conversation, avec son modèle. Un sous-agent ne peut pas mener une conversation : un clic lui confie une tâche.
+- **Créer, modifier, dupliquer, supprimer** : nom, description, rôle, modèle, niveau de réflexion, couleur, et cinq droits simples (autorisé, demander, interdit).
+- **Modèles prêts à l'emploi** : relecteur de code, rédacteur, testeur.
+- **Confier une tâche** : l'agent travaille dans sa propre conversation. Le panneau montre où il en est, puis son résultat.
+- **Français et anglais**, selon la langue d'OpenCode. Thèmes clair et sombre.
+
+## Installer
+
+Il faut OpenCode Desktop 2.6 ou plus, Git et Node.js.
+
+```bash
+git clone https://github.com/tazmen3/opencode-agents-panel.git
+cd opencode-agents-panel
+node install.mjs
+```
+
+Redémarre OpenCode, puis choisis **Activer** quand il demande pour « Agents Panel ». Le plugin demande le droit d'envoyer des actions au serveur OpenCode : il en a besoin pour enregistrer tes agents et leur confier des tâches.
+
+Pour mettre à jour, lance `git pull`, puis de nouveau `node install.mjs`.
+
+Testé sur Ubuntu avec OpenCode 2.6.7. Pas testé sur macOS ni Windows. L'API d'interface d'OpenCode est encore expérimentale : une mise à jour d'OpenCode peut casser le plugin.
+
+## Utiliser
+
+Ouvre une conversation, puis clique sur l'étoile bleue **Agents**, en haut à droite. Tu peux aussi taper `/agents-panneau`.
+
+## À savoir
+
+- Tes agents sont des fichiers OpenCode normaux, dans `~/.config/opencode/agents/` ou dans `.opencode/agents/` du projet. Ils marchent encore sans le plugin.
+- Avant de changer ou de supprimer un fichier, le plugin en garde une copie dans `~/.config/opencode/agents-panel-backups/`. Tes commentaires et les réglages qu'il ne connaît pas restent en place.
+- Il n'écrit jamais dans `opencode.json`. Les agents définis là se modifient à la main, ou se dupliquent.
+- Un agent qui ne doit rien modifier ne doit pas non plus lancer de commandes ni de sous-agents : sinon il peut passer par là. Le formulaire te prévient. Interdire les sous-agents interdit aussi d'ouvrir ou d'utiliser une autre conversation et de créer des automatisations.
+- Les outils ajoutés par des serveurs MCP ou d'autres plugins gardent leurs propres règles. Les cinq droits ne les bloquent pas.
+
+## À voir aussi
+
+[Context Panel](https://github.com/tazmen3/opencode-context-panel) : vois ce qui remplit ton contexte et choisis quand OpenCode le compacte. Les deux plugins marchent côte à côte.
+
+## Retirer
+
+Supprime `~/.config/opencode/plugins/opencode-agents-panel`. Tes agents restent.
+
+## Développer
+
+```bash
+npm install
+npm run check
+npm test
+npm run build
+```
+
+L'interface est dans `gui/`, la lecture et l'écriture des fichiers dans `src/`. Pour ajouter une langue, copie `gui/locales/en.json`.
+
+## Licence
+
+[Apache-2.0](LICENSE). Code inclus : [licences tierces](THIRD_PARTY_LICENSES.md). Projet indépendant, sans lien avec OpenCode.

@@ -1,0 +1,10 @@
+id = "agents-panel"
+name = "Agents Panel"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Create, edit and use your agents, and hand them tasks"
+capabilities = ["server-write"]
+
+[[stores]]
+name = "tasks"
