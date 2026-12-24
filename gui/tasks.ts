@@ -7,15 +7,17 @@ export interface StoredMessage {
 }
 export interface StoredSession { outcome?: string; time: { created: number; busy?: number; idle?: number } }
 export type TaskState = "running" | "waiting" | "done" | "stopped" | "failed"
-export interface Outcome { state: TaskState; text: string; error?: string }
+export interface Outcome { state: TaskState; text: string; error?: string; cutOff?: boolean }
 
-/** `messages` come newest first; `pending` counts the questions and permissions waiting for the person. */
-export function outcome(session: StoredSession, messages: readonly StoredMessage[], pending: number): Outcome {
+/** `messages` come newest first; `pending` counts the questions and permissions waiting for the person; `active` is whether the server runs it, once known. */
+export function outcome(session: StoredSession, messages: readonly StoredMessage[], pending: number, active?: boolean): Outcome {
   const replies = messages.filter((m) => m.type === "assistant")
   const last = replies[0]?.error
   const words = (m: StoredMessage) => (m.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("\n").trim()
   const text = replies.map(words).find((t) => t) ?? ""
   const { busy, idle } = session.time
+  // The server went away in the middle: nothing will ever end this run.
+  if (active === false && busy !== undefined && (idle === undefined || busy > idle)) return { state: "stopped", text, cutOff: true }
   if (idle === undefined || (busy !== undefined && busy > idle)) return { state: pending > 0 ? "waiting" : "running", text }
   if (session.outcome === "interrupted") return { state: "stopped", text }
   if (session.outcome === "failed" || last) return { state: "failed", text, error: typeof last === "string" ? last : (last?.message ?? last?.type ?? "") }

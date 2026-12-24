@@ -154,5 +154,17 @@
   "builtin.plan": "Explores and prepares a plan without changing the project's files",
   "builtin.general": "Research and jobs in several steps",
   "builtin.explore": "Searches and reads the code without changing it",
-  "broken.header": "Its header has a writing mistake. Fix it by hand in the file."
+  "broken.header": "Its header has a writing mistake. Fix it by hand in the file.",
+  "task.helpers": "Waiting for its subagents",
+  "task.idle": "At rest",
+  "section.spent": "Spent in this conversation",
+  "spent.sum": "Total",
+  "spent.count": "{{count}} agents",
+  "spent.total.help": "The sum of all agents, each counted once. Time is work added up: agents can work at the same moment.",
+  "spent.tokens": "{{n}} tokens",
+  "spent.detail": "Input {{input}}, output {{output}}, cache {{cache}}",
+  "spent.all": "Show all {{count}} agents",
+  "spent.alone": "No subagent called.",
+  "spent.unread": "The spending could not be read.",
+  "cost.unknown": "price unknown"
 }

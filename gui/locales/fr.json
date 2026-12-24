@@ -154,5 +154,17 @@
   "builtin.plan": "Explore et prépare un plan, sans modifier les fichiers du projet",
   "builtin.general": "Recherches et travaux en plusieurs étapes",
   "builtin.explore": "Cherche et lit dans le code, sans rien modifier",
-  "broken.header": "Son en-tête contient une faute d'écriture. Corrige-la à la main dans le fichier."
+  "broken.header": "Son en-tête contient une faute d'écriture. Corrige-la à la main dans le fichier.",
+  "task.helpers": "Attend ses sous-agents",
+  "task.idle": "Au repos",
+  "section.spent": "Dépenses de cette conversation",
+  "spent.sum": "Total",
+  "spent.count": "{{count}} agents",
+  "spent.total.help": "La somme de tous les agents, chacun compté une fois. Le temps est le travail cumulé : des agents peuvent travailler en même temps.",
+  "spent.tokens": "{{n}} tokens",
+  "spent.detail": "Entrée {{input}}, sortie {{output}}, cache {{cache}}",
+  "spent.all": "Voir les {{count}} agents",
+  "spent.alone": "Aucun sous-agent appelé.",
+  "spent.unread": "Impossible de lire les dépenses.",
+  "cost.unknown": "prix inconnu"
 }

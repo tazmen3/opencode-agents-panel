@@ -10,6 +10,9 @@ Create, edit and use your OpenCode agents from a panel, without touching files. 
 <p>
   <img src="docs/form.png" width="800" alt="An agent's form: model, color and rights">
 </p>
+<p>
+  <img src="docs/spending.png" width="426" alt="Three agents of a conversation, with their tokens and time">
+</p>
 
 **[Watch the demo](docs/demo-en.mp4)** (57 seconds, no sound)
 
@@ -20,6 +23,7 @@ Create, edit and use your OpenCode agents from a panel, without touching files. 
 - **Create, edit, duplicate, delete**: name, description, role, model, thinking level, color, and five plain rights (allowed, ask, blocked).
 - **Ready-made templates**: code reviewer, writer, tester.
 - **Hand over a task**: the agent works in its own conversation. The panel shows how it is going, then its result.
+- **Spending per agent**: a tree shows the main agent and every agent it calls, at every level, with state, tokens, cost and working time. The total counts each agent once. Click a row to open that agent's conversation.
 - **English and French**, following OpenCode's language. Light and dark themes.
 
 ## Install
@@ -48,6 +52,9 @@ Open a conversation, then click the blue **Agents** star at the top right. You c
 - Before changing or deleting a file, the plugin keeps a copy in `~/.config/opencode/agents-panel-backups/`. Your comments and the settings it does not know stay in place.
 - It never writes to `opencode.json`. Agents defined there are edited by hand, or duplicated.
 - An agent that must not change anything must not run commands or start subagents either, or it can go through those. The form warns you. Blocking subagents also blocks opening or using another conversation and creating automations.
+- Tokens count everything the model read and wrote, cache included. Time includes waiting for your answer. Agents can work at the same moment, so the total time can be longer than the time that passed.
+- "Price unknown": OpenCode has no price for this model, for example a local one. "≥": part of the total has no known price. Costs are what OpenCode works out, not a bill.
+- A forked conversation starts from zero. A deleted subagent leaves the total.
 - Tools added by MCP servers or other plugins keep their own rules. The five rights do not block them.
 
 ## See also

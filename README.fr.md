@@ -10,6 +10,9 @@ Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher au
 <p>
   <img src="docs/formulaire.png" width="800" alt="Le formulaire d'un agent : modèle, couleur et droits">
 </p>
+<p>
+  <img src="docs/depenses.png" width="426" alt="Trois agents d'une conversation, avec leurs tokens et leur temps">
+</p>
 
 **[Voir la démo](docs/demo-fr.mp4)** (56 secondes, sans son)
 
@@ -20,6 +23,7 @@ Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher au
 - **Créer, modifier, dupliquer, supprimer** : nom, description, rôle, modèle, niveau de réflexion, couleur, et cinq droits simples (autorisé, demander, interdit).
 - **Modèles prêts à l'emploi** : relecteur de code, rédacteur, testeur.
 - **Confier une tâche** : l'agent travaille dans sa propre conversation. Le panneau montre où il en est, puis son résultat.
+- **Dépenses par agent** : un arbre montre l'agent principal et tous ceux qu'il appelle, à tous les niveaux, avec leur état, leurs tokens, leur coût et leur temps de travail. Le total compte chaque agent une seule fois. Clique sur une ligne pour ouvrir la conversation de cet agent.
 - **Français et anglais**, selon la langue d'OpenCode. Thèmes clair et sombre.
 
 ## Installer
@@ -48,6 +52,9 @@ Ouvre une conversation, puis clique sur l'étoile bleue **Agents**, en haut à d
 - Avant de changer ou de supprimer un fichier, le plugin en garde une copie dans `~/.config/opencode/agents-panel-backups/`. Tes commentaires et les réglages qu'il ne connaît pas restent en place.
 - Il n'écrit jamais dans `opencode.json`. Les agents définis là se modifient à la main, ou se dupliquent.
 - Un agent qui ne doit rien modifier ne doit pas non plus lancer de commandes ni de sous-agents : sinon il peut passer par là. Le formulaire te prévient. Interdire les sous-agents interdit aussi d'ouvrir ou d'utiliser une autre conversation et de créer des automatisations.
+- Les tokens comptent tout ce que le modèle a lu et écrit, cache compris. Le temps comprend l'attente de ta réponse. Des agents peuvent travailler en même temps : le temps total peut donc dépasser le temps écoulé.
+- « Prix inconnu » : OpenCode n'a pas de tarif pour ce modèle, par exemple un modèle local. « ≥ » : une partie du total n'a pas de prix connu. Les coûts sont ceux que calcule OpenCode, pas une facture.
+- Une conversation dupliquée (fork) repart de zéro. Un sous-agent supprimé disparaît du total.
 - Les outils ajoutés par des serveurs MCP ou d'autres plugins gardent leurs propres règles. Les cinq droits ne les bloquent pas.
 
 ## À voir aussi

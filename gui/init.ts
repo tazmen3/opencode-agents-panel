@@ -1,7 +1,8 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import { NAME, slug } from "./names"
-import { outcome, plain, taskTitle, type Outcome, type StoredMessage, type StoredSession, type TaskState } from "./tasks"
+import { duration, fold, LIVE, spending, total, workedFrom, workedOnce, type Known, type Mark, type Spent, type SpentRow, type SpentSession, type SpentState } from "./spending"
+import { outcome, plain, taskTitle, type Outcome, type StoredMessage, type StoredSession } from "./tasks"
 
 type Effect = "allow" | "ask" | "deny"
 type Right = "read" | "edit" | "shell" | "web" | "subagent"
@@ -13,10 +14,10 @@ interface Agent {
   rights: Record<Right, RightState>; file?: { path: string; hash: string; legacy: boolean }; also: string[]
 }
 interface Listing { agents: Agent[]; broken: { path: string; id: string; error: string }[]; folders: Record<Scope, string>; rights: Record<Right, RightState> }
-interface Model { providerID: string; id: string; name: string; enabled?: boolean; status?: string; variants?: { id: string }[] }
+interface Model { providerID: string; id: string; name: string; enabled?: boolean; status?: string; variants?: { id: string }[]; cost?: unknown[] }
 /** Where the panel is shown: a session, or a draft that has none yet. */
 interface Place { server?: string; directory: string }
-interface Entry { data?: Listing; models: Model[]; providers: Record<string, string>; error?: string; loading: boolean }
+interface Entry { data?: Listing; models: Model[]; providers: Record<string, string>; prices?: Map<string, boolean>; error?: string; loading: boolean }
 interface Task { id: string; server?: string; directory: string; agent: string; title: string; created: number }
 interface Form {
   /** The agent being changed; none while creating. */
@@ -52,6 +53,8 @@ const BUILT_IN = ["build", "plan", "general", "explore"]
 const MAX_TASKS = 20
 /** Shown until asked for more, so that the agents stay in view. */
 const FEW_TASKS = 3
+const FEW_ROWS = 6
+const FEW_TASK_ROWS = 4
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
@@ -79,8 +82,15 @@ export default plugin.defineWindow((ctx) => {
   const outcomes = new Map<string, Outcome>()
   /** Tasks being read; `true` once something new came in meanwhile. */
   const reading = new Map<string, boolean>()
-  /** Sessions a task's agent started, whose questions are the task's too. */
-  const childOf = new Map<string, string>()
+  /** Sessions whose spending is shown, by id. */
+  const known = new Map<string, Known>()
+  /** The conversation a session belongs to: itself, or the one that called it. */
+  const roots = new Map<string, string>()
+  const growing = new Map<string, Promise<void>>()
+  const unread = new Set<string>()
+  /** Lists of agents shown whole. */
+  const unfolded = new Set<string>()
+  let ticking = false
   /** Tasks seen at work in this window: only those are announced when they end. */
   const running = new Set<string>()
   let allTasks = false
@@ -101,7 +111,7 @@ export default plugin.defineWindow((ctx) => {
     const key = keyOf(place)
     const known = entries.get(key)
     if (known?.loading || (known && !force)) return
-    const entry: Entry = { data: known?.data, models: known?.models ?? [], providers: known?.providers ?? {}, loading: true }
+    const entry: Entry = { data: known?.data, models: known?.models ?? [], providers: known?.providers ?? {}, prices: known?.prices, loading: true }
     entries.set(key, entry)
     changed.Fire()
     const [list, models] = await Promise.all([
@@ -111,7 +121,12 @@ export default plugin.defineWindow((ctx) => {
     const data = (list.json?.output ?? list.json) as Listing | undefined
     if (list.ok && Array.isArray(data?.agents)) entry.data = data
     else entry.error = t("error.load")
-    if (models.ok && Array.isArray(models.json?.data)) entry.models = (models.json.data as Model[]).filter((m) => m.enabled !== false)
+    if (models.ok && Array.isArray(models.json?.data)) {
+      const all = models.json.data as Model[]
+      entry.models = all.filter((m) => m.enabled !== false)
+      // A free model has prices of zero; one OpenCode knows no price for has none.
+      entry.prices = new Map(all.map((m) => [`${m.providerID}/${m.id}`, (m.cost?.length ?? 0) > 0]))
+    }
     for (const m of Models.List()) if (m.providerName) entry.providers[m.providerId] = m.providerName
     entry.loading = false
     changed.Fire()
@@ -211,44 +226,190 @@ export default plugin.defineWindow((ctx) => {
 
   const openTaskSession = (task: Task) => Tabs.Open({ ...(task.server ? { server: task.server } : {}), sessionId: task.id })
 
-  // `Sessions` does not follow a session that no tab shows, so tasks are read from the server when its events tell.
+  // Spending ----------------------------------------------------------------------------------------
+
+  // `Sessions` does not follow a session that no tab shows, so all of this is read from the server when its events tell.
+  const ask = (server: string | undefined, path: string) => Server.RequestAsync("GET", `/api/session${path}`, null, { ...(server ? { server } : {}), timeout: 15 })
+  async function activeOn(server: string | undefined): Promise<Set<string> | undefined> {
+    const res = await ask(server, "/active")
+    return res.ok && res.json?.data ? new Set(Object.keys(res.json.data)) : undefined
+  }
+  async function pendingOf(server: string | undefined, ids: string[]): Promise<number> {
+    const all = await Promise.all(ids.flatMap((id) => [ask(server, `/${id}/permission`), ask(server, `/${id}/form`)]))
+    return all.reduce((n, res) => n + (res.ok && Array.isArray(res.json?.data) ? res.json.data.length : 0), 0)
+  }
+  /** Every page of a list, up to a bound no conversation should reach. */
+  async function pages<T>(server: string | undefined, path: string): Promise<T[]> {
+    const out: T[] = []
+    let next = ""
+    for (let i = 0; i < 20; i++) {
+      const res = await ask(server, `${path}${path.includes("?") ? "&" : "?"}limit=100${next ? `&cursor=${Server.EncodeUri(next)}` : ""}`)
+      const data = res.json?.data
+      if (!res.ok || !Array.isArray(data)) throw new Error("unread")
+      out.push(...data)
+      next = res.json?.cursor?.next ?? ""
+      if (data.length < 100 || !next) break
+    }
+    return out
+  }
+
+  async function learn(server: string | undefined, session: SpentSession, active: Set<string> | undefined) {
+    const { busy, idle } = session.time
+    const working = busy !== undefined && (idle === undefined || busy > idle) && (active?.has(session.id) ?? true)
+    const before = known.get(session.id)
+    const pending = working ? await pendingOf(server, [session.id]) : 0
+    let worked = workedOnce(session) ?? (before && before.session.time.idle === idle ? before.worked : undefined)
+    if (worked === undefined) {
+      const marks = await Promise.all(["idle", "user", "synthetic"].map((type) => pages<Mark>(server, `/${session.id}/message?type=${type}`))).catch(() => [])
+      worked = workedFrom(marks.flat())
+    }
+    known.set(session.id, { session, active: working, pending, worked })
+  }
+
+  /** Reads the conversation `id` belongs to: up to the one a person started, then down to every agent called. */
+  function grow(server: string | undefined, id: string): Promise<void> {
+    const now = growing.get(id)
+    if (now) return now
+    const work = async () => {
+      const active = await activeOn(server)
+      const read = async (one: string) => (await ask(server, `/${one}`)).json?.data as SpentSession | undefined
+      let top = await read(id)
+      if (!top) throw new Error("unread")
+      for (let i = 0; top.parentID && i < 50; i++) {
+        const parent = await read(top.parentID)
+        if (!parent) break
+        top = parent
+      }
+      const seen = new Set([top.id])
+      let level = [top]
+      while (level.length) {
+        const below: SpentSession[] = []
+        for (let i = 0; i < level.length; i += 8) {
+          const found = await Promise.all(level.slice(i, i + 8).map(async (session) => {
+            await learn(server, session, active)
+            return pages<SpentSession>(server, `?parentID=${session.id}`)
+          }))
+          for (const child of found.flat()) if (!seen.has(child.id)) {
+            seen.add(child.id)
+            below.push(child)
+          }
+        }
+        level = below
+      }
+      roots.set(id, top.id)
+      unread.delete(id)
+    }
+    const done = work().catch(() => void unread.add(id)).then(() => {
+      growing.delete(id)
+      changed.Fire()
+    })
+    growing.set(id, done)
+    return done
+  }
+  const ensure = (server: string | undefined, id: string) => {
+    if (!roots.has(id) && !unread.has(id)) void grow(server, id)
+  }
+
+  const rereading = new Map<string, boolean>()
+  async function reread(server: string | undefined, id: string) {
+    if (rereading.has(id)) return void rereading.set(id, true)
+    rereading.set(id, false)
+    const active = await activeOn(server)
+    const res = await ask(server, `/${id}`)
+    if (res.ok && res.json?.data) await learn(server, res.json.data as SpentSession, active)
+    const again = rereading.get(id)
+    rereading.delete(id)
+    changed.Fire()
+    if (again) await reread(server, id)
+  }
+  /** The handed over task a session works for, itself or through the agents that called it. */
+  function taskOf(id: string | undefined | null): Task | undefined {
+    for (let i = 0; id && i < 50; i++) {
+      const found = tasks.Get().find((x) => x.id === id)
+      if (found) return found
+      id = known.get(id)?.session.parentID
+    }
+    return undefined
+  }
+  for (const prefix of ["session.created", "session.usage.updated", "session.execution.", "session.agent.selected", "session.model.selected", "session.renamed", "session.deleted", "permission.", "form."])
+    Server.OnEvent(prefix, { allServers: true }).Connect(async (event) => {
+      const data = event.data as { sessionID?: string; parentID?: string; cost?: number; tokens?: SpentSession["tokens"] } | undefined
+      const id = data?.sessionID
+      if (!id) return
+      const here = known.get(id)
+      if (prefix === "session.usage.updated") {
+        if (!here || data.cost === undefined || !data.tokens) return
+        known.set(id, { ...here, session: { ...here.session, cost: data.cost, tokens: data.tokens } })
+        return changed.Fire()
+      }
+      const mine = taskOf(id) ?? taskOf(data.parentID)
+      if (prefix === "session.deleted") {
+        known.delete(id)
+        changed.Fire()
+      } else if (here || (data.parentID && known.has(data.parentID))) await reread(event.serverId, id)
+      if (mine && !["session.created", "session.agent.selected", "session.model.selected", "session.renamed"].includes(prefix)) void readOutcome(mine)
+    })
+  // What happened while nothing was heard is only known by reading again.
+  const forget = () => {
+    roots.clear()
+    unread.clear()
+    changed.Fire()
+  }
+  Server.Connected.Connect((up) => {
+    if (!up) return
+    forget()
+    follow()
+  })
+  Sessions.RoutedChanged.Connect((session) => {
+    if (!session) return
+    roots.delete(session.id)
+    unread.delete(session.id)
+  })
+
+  const rowsOf = (place: Place, root: string): SpentRow[] => {
+    const prices = entries.get(keyOf(place))?.prices
+    return spending(root, known, Date.now(), ({ model, cost }) => !prices || !model || (prices.get(`${model.providerID}/${model.id}`) ?? cost > 0))
+  }
+
+  // Tasks -------------------------------------------------------------------------------------------
+
+  // `task` names a handed over task below.
+  const pause = (seconds: number) => task.wait(seconds)
   async function readOutcome(task: Task) {
     if (reading.has(task.id)) return void reading.set(task.id, true)
     reading.set(task.id, false)
-    const get = (path: string) => Server.RequestAsync("GET", `/api/session/${path}`, null, target(task))
-    const asking = [task.id, ...[...childOf].filter(([, owner]) => owner === task.id).map(([id]) => id)]
-    const [session, messages, ...pending] = await Promise.all([get(task.id), get(`${task.id}/message?limit=20&order=desc`), ...asking.flatMap((id) => [get(`${id}/permission`), get(`${id}/form`)])])
-    const known = outcomes.get(task.id)
+    const active = await activeOn(task.server)
+    const asking = [task.id, ...rowsOf(task, task.id).filter((r) => r.depth > 0 && LIVE.includes(r.state)).map((r) => r.id)]
+    const [session, messages, pending] = await Promise.all([ask(task.server, `/${task.id}`), ask(task.server, `/${task.id}/message?limit=20&order=desc`), pendingOf(task.server, asking)])
+    const before = outcomes.get(task.id)
     if (session.ok && messages.ok && Array.isArray(messages.json?.data)) {
-      const count = pending.reduce((n, res) => n + (res.ok && Array.isArray(res.json?.data) ? res.json.data.length : 0), 0)
-      outcomes.set(task.id, outcome(session.json.data as StoredSession, messages.json.data as StoredMessage[], count))
-    } else if (session.status === 404) outcomes.set(task.id, { state: "failed", text: known?.text ?? "", error: t("task.gone") })
+      const now = outcome(session.json.data as StoredSession, messages.json.data as StoredMessage[], pending, active?.has(task.id))
+      // Its helpers may be the ones with a question.
+      outcomes.set(task.id, now.state === "done" && pending > 0 ? { ...now, state: "waiting" } : now)
+    } else if (session.status === 404) outcomes.set(task.id, { state: "failed", text: before?.text ?? "", error: t("task.gone") })
     const again = reading.get(task.id)
     reading.delete(task.id)
     changed.Fire()
     if (again) return void readOutcome(task)
     const now = outcomes.get(task.id)
-    if (!now) return
-    if (now.state === "running" || now.state === "waiting") return void running.add(task.id)
+    if (!now || now.cutOff) return
+    if (now.state === "running" || now.state === "waiting") {
+      running.add(task.id)
+      return ensure(task.server, task.id)
+    }
+    if (!running.has(task.id)) return
+    if (now.state === "done") {
+      // An agent rests while its helpers work, then goes on with what they found: only the last rest is the end.
+      await pause(1.5)
+      await grow(task.server, task.id)
+      if (outcomes.get(task.id) !== now || LIVE.includes(rowsOf(task, task.id)[0]?.state ?? "done")) return
+    }
     if (!running.delete(task.id) || Sessions.Routed()?.id === task.id) return
     Toast.Show({ title: t(`task.toast.${now.state}`, { name: task.agent }), description: task.title, variant: now.state === "failed" ? "error" : now.state === "done" ? "success" : "default", duration: 10, actions: [{ label: t("task.open"), run: () => void openTaskSession(task) }] })
   }
   const follow = () => {
     for (const task of tasks.Get()) void readOutcome(task)
   }
-  for (const prefix of ["session.execution.", "session.deleted", "permission.", "form."])
-    Server.OnEvent(prefix, { allServers: true }).Connect(async (event) => {
-      const id = (event.data as { sessionID?: string } | undefined)?.sessionID
-      if (!id || tasks.Get().length === 0) return
-      let task = tasks.Get().find((x) => x.id === (childOf.get(id) ?? id))
-      if (!task && !prefix.startsWith("session.")) {
-        const asked = await Server.RequestAsync("GET", `/api/session/${id}`, null, { server: event.serverId, timeout: 15 })
-        const parent = (asked.json?.data as { parentID?: string } | undefined)?.parentID
-        task = parent ? tasks.Get().find((x) => x.id === (childOf.get(parent) ?? parent)) : undefined
-        if (task) childOf.set(id, task.id)
-      }
-      if (task) void readOutcome(task)
-    })
   task.defer(follow)
 
   // The form ----------------------------------------------------------------------------------------
@@ -405,6 +566,7 @@ export default plugin.defineWindow((ctx) => {
     if (picked) openForm(place, picked === "blank" ? {} : { template: picked })
   }
 
+  const defer = (run: () => void) => void task.defer(run)
   function agentRow(place: Place, agent: Agent, current: boolean) {
     const sub = agent.mode === "subagent"
     return ui.row(
@@ -427,29 +589,112 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
+  const stateIcon = (state: SpentState) => ({
+    waiting: () => ui.icon("warning", { size: 14, color: "status-warning" }),
+    running: () => ui.loader({ size: 14 }),
+    helpers: () => ui.loader({ size: 14 }),
+    failed: () => ui.icon("circle-x", { size: 14, color: "status-danger" }),
+    stopped: () => ui.icon("stop", { size: 14, color: "icon-weak" }),
+    done: () => ui.icon("circle-check", { size: 14, color: "status-success" }),
+    idle: () => ui.icon("dash", { size: 14, color: "icon-weak" }),
+  })[state]()
+
+  const tokens = (n: number) => I18n.Number(n, { notation: "compact", maxFraction: n >= 1e6 ? 1 : 0 })
+  const money = (usd: number) => {
+    const show = (n: number) => I18n.Number(n, { style: "currency", localePattern: true, maxFraction: n > 0 && n < 1 ? 3 : 2 }).replace(/\$US|US\$/, "$")
+    return usd > 0 && usd < 0.001 ? `< ${show(0.001)}` : show(usd)
+  }
+  /** A price OpenCode does not know is never shown as free. */
+  const cost = (x: Spent) => (x.tokens === 0 ? "–" : !x.unpriced ? money(x.cost) : x.cost > 0 ? `≥ ${money(x.cost)}` : t("cost.unknown"))
+  const sums = (x: Spent) => [t("spent.tokens", { n: tokens(x.tokens) }), cost(x), duration(x.ms)].join("  ·  ")
+
+  /** Time only moves on screen, so it is asked for by what is drawn. */
+  const tick = (rows: readonly SpentRow[]) => {
+    if (ticking || !rows.some((r) => r.state === "running" || r.state === "waiting")) return
+    ticking = true
+    task.delay(1, () => {
+      ticking = false
+      changed.Fire()
+    })
+  }
+
+  function spentRow(place: Place, row: SpentRow, here: boolean, base: number) {
+    const model = row.model ? modelName(place, `${row.model.providerID}/${row.model.id}${row.model.variant && row.model.variant !== "default" ? `#${row.model.variant}` : ""}`) : t("model.inherit")
+    const d = row.detail
+    const depth = Math.min(row.depth - base, 6)
+    return ui.row({
+      key: `spent-${row.id}`, w: "full", px: 10, gap: 8, align: "stretch", radius: 8, hover: "surface-hover", role: "button", focusable: true, ...(here ? { fill: "surface-selected" } : {}),
+      label: `${row.agent}. ${row.title}. ${t(`task.${row.state}`)}. ${sums(row)}. ${t("task.open")}`,
+      help: [row.title, model, t("spent.detail", { input: tokens(d.input), output: tokens(d.output + d.reasoning), cache: tokens(d.cache.read + d.cache.write) })].filter(Boolean).join("\n"),
+      onPress: () => void Tabs.Open({ ...(place.server ? { server: place.server } : {}), sessionId: row.id }),
+    }, [
+      ...Array.from({ length: depth }, () => ui.box({ w: 7, shrink: false, align: "end" }, [ui.box({ w: 1, h: "full", fill: "border-weak" })])),
+      ui.box({ pt: 8, shrink: false }, [stateIcon(row.state)]),
+      ui.col({ grow: 1, minW: 0, shrink: true, py: 6 }, [
+        ui.row({ w: "full", gap: 6, align: "center" }, [
+          text(taskTitle(row.agent, 24), { weight: "medium", shrink: false }),
+          ...(row.depth > 0 && row.title ? [text(row.title, { size: 12, color: "text-faint", truncate: true, minW: 0, shrink: true })] : []),
+        ]),
+        text([t(`task.${row.state}`), model].join("  ·  "), { size: 11, lineHeight: 16, color: row.state === "waiting" ? "status-warning" : "text-faint", truncate: true }),
+      ]),
+      ui.col({ shrink: false, align: "end", py: 6 }, [
+        text(t("spent.tokens", { n: tokens(row.tokens) }), { size: 12 }),
+        text(`${cost(row)}  ·  ${duration(row.ms)}`, { size: 11, lineHeight: 16, color: "text-muted" }),
+      ]),
+    ])
+  }
+  function spentRows(place: Place, rows: SpentRow[], few: number, here?: string): UiNode[] {
+    if (!rows.length) return []
+    const key = rows[0]!.id
+    const all = unfolded.has(key)
+    const base = rows[0]!.depth
+    tick(rows)
+    return [
+      ...(all ? rows : fold(rows, few)).map((r) => spentRow(place, r, r.id === here, base)),
+      ...(rows.length > few ? [ui.row({ key: `spent-more-${key}`, w: "full", px: 6 }, [ui.button({ key: `spent-all-${key}`, text: all ? t("tasks.less") : t("spent.all", { count: rows.length }), size: "small", variant: "ghost", onPress: () => { if (!unfolded.delete(key)) unfolded.add(key); changed.Fire() } })])] : []),
+    ]
+  }
+  function conversation(place: Place, id: string): UiNode[] {
+    task.defer(ensure, place.server, id)
+    const rows = rowsOf(place, roots.get(id) ?? id)
+    if (!rows.length) return unread.has(id) ? [gap(14), title(t("section.spent")), gap(4), hint(t("spent.unread")), ui.button({ key: "spent-retry", text: t("retry"), size: "small", variant: "ghost", onPress: () => { unread.delete(id); changed.Fire() } })] : []
+    if (rows.length === 1 && rows[0]!.tokens === 0 && !LIVE.includes(rows[0]!.state)) return []
+    const sum = total(rows)
+    return [
+      gap(14), title(t("section.spent")), gap(4),
+      ...(rows.length > 1 ? [ui.row({ key: "spent-total", w: "full", px: 10, py: 6, gap: 8, justify: "between", help: t("spent.total.help") }, [
+        ui.col({ shrink: false }, [text(t("spent.sum"), { weight: "medium" }), hint(t("spent.count", { count: rows.length }), { size: 11 })]),
+        ui.col({ shrink: false, align: "end" }, [text(t("spent.tokens", { n: tokens(sum.tokens) }), { weight: "medium" }), text(`${cost(sum)}  ·  ${duration(sum.ms)}`, { size: 11, lineHeight: 16 })]),
+      ])] : []),
+      ...spentRows(place, rows, FEW_ROWS, rows.length > 1 ? id : undefined),
+      ...(rows.length === 1 ? [hint(t("spent.alone"), { color: "text-faint", size: 11 })] : []),
+    ]
+  }
+
   function taskRow(task: Task) {
     const read = outcomes.get(task.id)
-    const state: TaskState = read?.state ?? "running"
+    const rows = rowsOf(task, task.id)
+    defer(() => ensure(task.server, task.id))
+    const lead: SpentState = read?.state ?? "running"
+    const state: SpentState = lead === "done" && rows[0]?.state === "helpers" ? "helpers" : lead
     const waiting = state === "waiting"
-    const icon = {
-      waiting: () => ui.icon("warning", { size: 14, color: "status-warning" }),
-      running: () => ui.loader({ size: 14 }),
-      failed: () => ui.icon("circle-x", { size: 14, color: "status-danger" }),
-      stopped: () => ui.icon("stop", { size: 14, color: "icon-weak" }),
-      done: () => ui.icon("circle-check", { size: 14, color: "status-success" }),
-    }[state]()
+    if (rows.length === 1) tick(rows)
+    return ui.col({ key: `task-group-${task.id}`, w: "full" }, [taskHead(task, state, waiting, read, rows), ...(rows.length > 1 ? [ui.box({ w: "full", pl: 14 }, [ui.col({ w: "full" }, spentRows(task, rows, FEW_TASK_ROWS + 1))])] : [])])
+  }
+  function taskHead(task: Task, state: SpentState, waiting: boolean, read: Outcome | undefined, rows: SpentRow[]) {
     return ui.row({ key: `task-${task.id}`, w: "full", px: 10, py: 8, gap: 10, align: "start", radius: 8, hover: "surface-hover", role: "button", focusable: true, label: `${task.title}. ${t(`task.${state}`)}. ${t("task.open")}`, onPress: () => void openTaskSession(task) }, [
-      ui.box({ pt: 2, shrink: false }, [icon]),
+      ui.box({ pt: 2, shrink: false }, [stateIcon(state)]),
       ui.col({ grow: 1, minW: 0, shrink: true, gap: 2 }, [
         text(task.title, { truncate: true, minW: 0, shrink: true }),
         text(`${task.agent}  ·  ${t(`task.${state}`)}`, { size: 11, lineHeight: 16, color: waiting ? "status-warning" : "text-faint", truncate: true }),
+        ...(rows.length ? [text(rows.length > 1 ? `${t("spent.count", { count: rows.length })}  ·  ${sums(total(rows))}` : sums(rows[0]!), { size: 11, lineHeight: 16, color: "text-muted", wrap: true, help: t("spent.total.help") })] : []),
         ...(read?.error && state === "failed" ? [hint(read.error, { maxLines: 3, color: "status-danger" })] : read?.text && state === "done" ? [hint(plain(read.text), { maxLines: 2 })] : []),
       ]),
       ui.button({ key: `task-hide-${task.id}`, icon: "close-small", label: t("task.hide"), help: t("task.hide"), size: "small", variant: "ghost", onPress: () => { tasks.Set(tasks.Get().filter((x) => x.id !== task.id)); changed.Fire() } }),
     ])
   }
 
-  function list(place: Place): UiNode[] {
+  function list(place: Place, session?: string): UiNode[] {
     const entry = entries.get(keyOf(place))
     const data = entry?.data
     const head = ui.row({ w: "full", gap: 8, align: "center", justify: "between", shrink: false }, [
@@ -466,6 +711,7 @@ export default plugin.defineWindow((ctx) => {
     const mine = tasks.Get().filter((x) => (x.server ?? "local") === (place.server ?? "local") && x.directory === place.directory)
     return [
       head,
+      ...(session ? conversation(place, session) : []),
       ...(mine.length ? [gap(14), title(t("section.tasks")), gap(4), ...(allTasks ? mine : mine.slice(0, FEW_TASKS)).map(taskRow),
         ...(mine.length > FEW_TASKS ? [ui.row({ w: "full", px: 6 }, [ui.button({ key: "agents-tasks-all", text: allTasks ? t("tasks.less") : t("tasks.all", { count: mine.length }), size: "small", variant: "ghost", onPress: () => { allTasks = !allTasks; changed.Fire() } })])] : []),
       ] : []),
@@ -550,10 +796,10 @@ export default plugin.defineWindow((ctx) => {
     ]
   }
 
-  function body(place: Place, width: number) {
+  function body(place: Place, width: number, session?: string) {
     // Follow the conversation, but never drop what is being written.
     const at = screen
-    const content = at.at === "form" ? formView(at.form) : at.at === "task" ? taskView(at) : list(place)
+    const content = at.at === "form" ? formView(at.form) : at.at === "task" ? taskView(at) : list(place, session)
     task.defer(load, place)
     // The host keeps the root's place on the page, so each screen scrolls one level down.
     return ui.col({ w: "full", h: "full" }, [ui.col({ key: `agents-${at.at}`, w: "full", h: "full", scrollY: true, pad: 16, align: "center", role: "region", label: t("title") }, [ui.col({ w: Math.min(640, Math.max(260, width - 32)), shrink: false }, content)])])
@@ -569,7 +815,7 @@ export default plugin.defineWindow((ctx) => {
     mobile: { title: t("title"), order: 80, kind: "menu", icon: "models" },
     render: (_view, props) => {
       changed.Version()
-      return body({ server: Sessions.Get(props.sessionId)?.serverId, directory: props.directory }, props.width)
+      return body({ server: Sessions.Get(props.sessionId)?.serverId, directory: props.directory }, props.width, props.sessionId)
     },
   })
 
