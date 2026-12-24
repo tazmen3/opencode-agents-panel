@@ -9,6 +9,7 @@ export interface Fields {
   /** `provider/model`, optionally followed by `#variant`. */
   model?: string | null
   color?: string | null
+  icon?: string | null
   prompt?: string
   rights?: Partial<Record<Right, Effect>>
 }
@@ -18,6 +19,7 @@ export interface Parsed {
   mode?: Mode
   model?: string
   color?: string
+  icon?: string
   prompt: string
   rules: Rule[]
   /** The rights use OpenCode 1 fields, which this plugin leaves alone. OpenCode ignores those once `permissions` exists. */
@@ -25,6 +27,12 @@ export interface Parsed {
 }
 
 export const COLOR = /^#[0-9a-fA-F]{6}$/
+export const ICON = /^[a-z0-9-]{1,40}$/
+/** The icon goes in a comment: OpenCode adds any field it does not know to what it sends to the model. */
+const MARK = /^#[ \t]*agents-panel[ \t]+icon:[ \t]*([a-z0-9-]{1,40})[ \t]*(?:\n|$)/m
+const markFor = (icon: string | undefined) => (icon ? `# agents-panel icon: ${icon}\n` : "")
+/** The header without the icon's line, which must not go away with the field it stands next to. */
+const unmark = (head: string) => ({ head: head.replace(MARK, ""), icon: MARK.exec(head)?.[1] })
 const MODES = ["primary", "subagent", "all"]
 const LEGACY = ["permission", "tools"]
 
@@ -59,6 +67,7 @@ export function parseAgent(text: string): Parsed {
     mode: MODES.includes(data.mode as string) ? (data.mode as Mode) : undefined,
     model,
     color: str(data.color),
+    icon: unmark(head).icon,
     prompt: body.trim(),
     rules: Array.isArray(data.permissions) ? data.permissions.filter(isRule) : [],
     legacy: data.permissions === undefined && LEGACY.some((key) => data[key] !== undefined),
@@ -67,7 +76,8 @@ export function parseAgent(text: string): Parsed {
 
 /** Applies the form to a file. Unknown fields, comments and other rules keep their place. */
 export function editAgent(text: string, fields: Fields, around: { before: Rule[]; after: Rule[] } = { before: [], after: [] }): string {
-  const { head, body, eol, bom } = split(text)
+  const { head: marked, body, eol, bom } = split(text)
+  const { head, icon: before } = unmark(marked)
   const doc = open(head)
   const now = parseAgent(text)
   let dirty = false
@@ -115,9 +125,11 @@ export function editAgent(text: string, fields: Fields, around: { before: Rule[]
   }
 
   const promptChanged = fields.prompt !== undefined && fields.prompt.trim() !== now.prompt
-  if (!dirty && !promptChanged) return text
+  const icon = fields.icon === undefined ? before : (fields.icon ?? undefined)
+  if (!dirty && !promptChanged && icon === before) return text
   // `doc.toString()` writes "{}" or "null" for an empty header.
-  const header = !dirty ? head.replace(/\n$/, "") : isMap(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }).replace(/\n$/, "") : ""
+  const fieldsText = !dirty ? head.replace(/\n$/, "") : isMap(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }).replace(/\n$/, "") : ""
+  const header = !dirty && icon === before ? marked.replace(/\n$/, "") : (markFor(icon) + fieldsText).replace(/\n$/, "")
   const written = promptChanged ? `\n${fields.prompt!.trim()}\n` : body.replace(/\r\n/g, "\n")
   return bom + `---\n${header}${header ? "\n" : ""}---\n${written}`.replace(/\n/g, eol)
 }
@@ -128,10 +140,11 @@ export function cut(model: string): [model: string, variant: string | undefined]
 }
 
 export function removeField(text: string, key: string): string {
-  const { head, body, eol, bom } = split(text)
+  const { head: marked, body, eol, bom } = split(text)
+  const { head, icon } = unmark(marked)
   const doc = open(head)
   if (!doc.has(key)) return text
   doc.delete(key)
   const header = isMap(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }) : ""
-  return bom + `---\n${header}---\n`.replace(/\n/g, eol) + body
+  return bom + `---\n${markFor(icon)}${header}---\n`.replace(/\n/g, eol) + body
 }

@@ -8,22 +8,23 @@ Create, edit and use your OpenCode agents from a panel, without touching files. 
   <img src="docs/panel.png" width="800" alt="The Agents panel beside a conversation">
 </p>
 <p>
-  <img src="docs/form.png" width="800" alt="An agent's form: model, color and rights">
+  <img src="docs/form.png" width="800" alt="An agent's form: model, color, icon and rights">
 </p>
 <p>
-  <img src="docs/spending.png" width="426" alt="Three agents of a conversation, with their tokens and time">
+  <img src="docs/spending.png" width="416" alt="Six agents of a conversation over three levels, each with its color and icon">
 </p>
 
 **[Watch the demo](docs/demo-en.mp4)** (57 seconds, no sound)
 
 ## Features
 
-- **List of agents**: color, model, role and origin. Built-in agents and those from `opencode.json` are there too.
+- **List of agents**: color, icon, model, role and origin. Built-in agents and those from `opencode.json` are there too.
 - **One click to use an agent** in the conversation, with its model. A subagent cannot lead a conversation: clicking one hands it a task.
-- **Create, edit, duplicate, delete**: name, description, role, model, thinking level, color, and five plain rights (allowed, ask, blocked).
+- **Create, edit, duplicate, delete**: name, description, role, model, thinking level, color, icon, and five plain rights (allowed, ask, blocked).
+- **A color and an icon per agent**: 8 colors and 16 icons, with a preview. They show in the list, the tasks and the tree. Those of built-in agents are fixed. The icon is kept in the agent's file as a comment line (`# agents-panel icon: eye`), so the agent also works without the plugin.
 - **Ready-made templates**: code reviewer, writer, tester.
 - **Hand over a task**: the agent works in its own conversation. The panel shows how it is going, then its result.
-- **Spending per agent**: a tree shows the main agent and every agent it calls, at every level, with state, tokens, cost and working time. The total counts each agent once. Click a row to open that agent's conversation.
+- **Spending per agent**: a tree shows the main agent and every agent it calls, at every level, with state, tokens, cost and working time. Lines take the color of the calling agent. The total counts each agent once. Click a row to open that agent's conversation.
 - **English and French**, following OpenCode's language. Light and dark themes.
 
 ## Install

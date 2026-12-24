@@ -8325,6 +8325,11 @@ var NAME = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
 
 // src/document.ts
 var import_yaml = __toESM(require_dist(), 1);
+var ICON = /^[a-z0-9-]{1,40}$/;
+var MARK = /^#[ \t]*agents-panel[ \t]+icon:[ \t]*([a-z0-9-]{1,40})[ \t]*(?:\n|$)/m;
+var markFor = (icon) => icon ? `# agents-panel icon: ${icon}
+` : "";
+var unmark = (head) => ({ head: head.replace(MARK, ""), icon: MARK.exec(head)?.[1] });
 var MODES = ["primary", "subagent", "all"];
 var LEGACY = ["permission", "tools"];
 function split(text2) {
@@ -8355,13 +8360,15 @@ function parseAgent(text2) {
     mode: MODES.includes(data.mode) ? data.mode : void 0,
     model,
     color: str(data.color),
+    icon: unmark(head).icon,
     prompt: body.trim(),
     rules: Array.isArray(data.permissions) ? data.permissions.filter(isRule) : [],
     legacy: data.permissions === void 0 && LEGACY.some((key) => data[key] !== void 0)
   };
 }
 function editAgent(text2, fields, around = { before: [], after: [] }) {
-  const { head, body, eol, bom } = split(text2);
+  const { head: marked, body, eol, bom } = split(text2);
+  const { head, icon: before } = unmark(marked);
   const doc = open(head);
   const now = parseAgent(text2);
   let dirty = false;
@@ -8406,8 +8413,10 @@ function editAgent(text2, fields, around = { before: [], after: [] }) {
     }
   }
   const promptChanged = fields.prompt !== void 0 && fields.prompt.trim() !== now.prompt;
-  if (!dirty && !promptChanged) return text2;
-  const header = !dirty ? head.replace(/\n$/, "") : (0, import_yaml.isMap)(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }).replace(/\n$/, "") : "";
+  const icon = fields.icon === void 0 ? before : fields.icon ?? void 0;
+  if (!dirty && !promptChanged && icon === before) return text2;
+  const fieldsText = !dirty ? head.replace(/\n$/, "") : (0, import_yaml.isMap)(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }).replace(/\n$/, "") : "";
+  const header = !dirty && icon === before ? marked.replace(/\n$/, "") : (markFor(icon) + fieldsText).replace(/\n$/, "");
   const written = promptChanged ? `
 ${fields.prompt.trim()}
 ` : body.replace(/\r\n/g, "\n");
@@ -8420,13 +8429,14 @@ function cut(model) {
   return at < 0 ? [model, void 0] : [model.slice(0, at), model.slice(at + 1) || void 0];
 }
 function removeField(text2, key) {
-  const { head, body, eol, bom } = split(text2);
+  const { head: marked, body, eol, bom } = split(text2);
+  const { head, icon } = unmark(marked);
   const doc = open(head);
   if (!doc.has(key)) return text2;
   doc.delete(key);
   const header = (0, import_yaml.isMap)(doc.contents) && doc.contents.items.length > 0 ? doc.toString({ lineWidth: 0 }) : "";
   return bom + `---
-${header}---
+${markFor(icon)}${header}---
 `.replace(/\n/g, eol) + body;
 }
 
@@ -8537,6 +8547,7 @@ function check(fields) {
   const line = (v) => v === void 0 || v === null || typeof v === "string";
   if (!line(fields.description) || !line(fields.model) || !line(fields.prompt)) throw new Refused("fields");
   if (fields.color != null && !/^#[0-9a-fA-F]{6}$/.test(fields.color)) throw new Refused("fields");
+  if (fields.icon != null && !(typeof fields.icon === "string" && ICON.test(fields.icon))) throw new Refused("fields");
   if (fields.model != null && !/^[^/\s]+\/\S+$/.test(fields.model)) throw new Refused("fields");
   if (fields.mode !== void 0 && !["primary", "subagent", "all"].includes(fields.mode)) throw new Refused("fields");
 }
@@ -8652,6 +8663,7 @@ function describe(live, files, config, place) {
       mode: a.mode,
       ...a.model ? { model: `${a.model.providerID}/${a.model.id}${a.model.variant ? `#${a.model.variant}` : ""}` } : {},
       ...a.color ? { color: a.color } : {},
+      ...file?.parsed?.icon ? { icon: file.parsed.icon } : {},
       prompt: file?.parsed?.prompt ?? a.system ?? "",
       rights: rightsOf(own, before, after),
       also: [...mine.slice(0, -1).map((f) => f.path), ...inConfig]

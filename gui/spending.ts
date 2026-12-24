@@ -108,3 +108,26 @@ export function duration(ms: number): string {
   if (s < 3600) return `${Math.floor(s / 60)} min ${two(s % 60)} s`
   return `${Math.floor(s / 3600)} h ${two(Math.floor((s % 3600) / 60))} min`
 }
+
+/** One level of the tree beside a row: whose helpers it links, and where the line goes. */
+export interface Guide { caller: string; line: "none" | "through" | "last" | "branch" }
+/** The lines beside each of the rows on screen. `calls`: another row on screen was called by this one. */
+export function guides(rows: readonly SpentRow[]): { guides: Guide[]; calls: boolean }[] {
+  const base = rows[0]?.depth ?? 0
+  const line: SpentRow[] = []
+  return rows.map((row, at) => {
+    const depth = row.depth - base
+    line.length = depth
+    /** Whether the agent at this level called another one further down. */
+    const goesOn = (level: number) => {
+      for (const next of rows.slice(at + 1)) {
+        if (next.depth - base <= level) return false
+        if (next.depth - base === level + 1) return true
+      }
+      return false
+    }
+    const beside = line.map((caller, level): Guide => ({ caller: caller.agent, line: level === depth - 1 ? (goesOn(level) ? "branch" : "last") : goesOn(level) ? "through" : "none" }))
+    line.push(row)
+    return { guides: beside, calls: (rows[at + 1]?.depth ?? 0) > row.depth }
+  })
+}

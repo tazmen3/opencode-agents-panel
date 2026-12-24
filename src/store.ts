@@ -5,7 +5,7 @@ import { homedir } from "node:os"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
 import { NAME } from "../gui/names.ts"
-import { editAgent, parseAgent, removeField, type Fields, type Parsed } from "./document.ts"
+import { editAgent, ICON, parseAgent, removeField, type Fields, type Parsed } from "./document.ts"
 import { isRule, ownRules, surroundings, type Rule } from "./permissions.ts"
 
 export type Scope = "global" | "project"
@@ -155,6 +155,7 @@ function check(fields: Fields) {
   const line = (v: unknown) => v === undefined || v === null || typeof v === "string"
   if (!line(fields.description) || !line(fields.model) || !line(fields.prompt)) throw new Refused("fields")
   if (fields.color != null && !/^#[0-9a-fA-F]{6}$/.test(fields.color)) throw new Refused("fields")
+  if (fields.icon != null && !(typeof fields.icon === "string" && ICON.test(fields.icon))) throw new Refused("fields")
   if (fields.model != null && !/^[^/\s]+\/\S+$/.test(fields.model)) throw new Refused("fields")
   if (fields.mode !== undefined && !["primary", "subagent", "all"].includes(fields.mode)) throw new Refused("fields")
 }

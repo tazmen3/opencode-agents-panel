@@ -35,6 +35,8 @@ export interface AgentView {
   /** `provider/model#variant`. */
   model?: string
   color?: string
+  /** The chosen icon's name; the panel knows which ones there are. */
+  icon?: string
   prompt: string
   rights: Record<Right, RightState>
   /** The file the form changes: the one that wins. */
@@ -69,6 +71,7 @@ export function describe(live: readonly (Live & { hidden?: boolean })[], files: 
       mode: a.mode,
       ...(a.model ? { model: `${a.model.providerID}/${a.model.id}${a.model.variant ? `#${a.model.variant}` : ""}` } : {}),
       ...(a.color ? { color: a.color } : {}),
+      ...(file?.parsed?.icon ? { icon: file.parsed.icon } : {}),
       prompt: file?.parsed?.prompt ?? a.system ?? "",
       rights: rightsOf(own, before, after),
       also: [...mine.slice(0, -1).map((f) => f.path), ...inConfig],

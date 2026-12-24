@@ -8,22 +8,23 @@ Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher au
   <img src="docs/panneau.png" width="800" alt="Le panneau Agents à côté d'une conversation">
 </p>
 <p>
-  <img src="docs/formulaire.png" width="800" alt="Le formulaire d'un agent : modèle, couleur et droits">
+  <img src="docs/formulaire.png" width="800" alt="Le formulaire d'un agent : modèle, couleur, icône et droits">
 </p>
 <p>
-  <img src="docs/depenses.png" width="426" alt="Trois agents d'une conversation, avec leurs tokens et leur temps">
+  <img src="docs/depenses.png" width="416" alt="Six agents d'une conversation sur trois niveaux, chacun avec sa couleur et son icône">
 </p>
 
 **[Voir la démo](docs/demo-fr.mp4)** (56 secondes, sans son)
 
 ## Fonctions
 
-- **Liste des agents** : couleur, modèle, rôle et origine. Les agents intégrés et ceux de `opencode.json` sont là aussi.
+- **Liste des agents** : couleur, icône, modèle, rôle et origine. Les agents intégrés et ceux de `opencode.json` sont là aussi.
 - **Un clic pour utiliser un agent** dans la conversation, avec son modèle. Un sous-agent ne peut pas mener une conversation : un clic lui confie une tâche.
-- **Créer, modifier, dupliquer, supprimer** : nom, description, rôle, modèle, niveau de réflexion, couleur, et cinq droits simples (autorisé, demander, interdit).
+- **Créer, modifier, dupliquer, supprimer** : nom, description, rôle, modèle, niveau de réflexion, couleur, icône, et cinq droits simples (autorisé, demander, interdit).
+- **Une couleur et une icône par agent** : 8 couleurs et 16 icônes, avec un aperçu. On les retrouve dans la liste, les tâches et l'arbre. Celles des agents intégrés sont fixes. L'icône est notée dans le fichier de l'agent par une ligne de commentaire (`# agents-panel icon: eye`) : l'agent marche aussi sans le plugin.
 - **Modèles prêts à l'emploi** : relecteur de code, rédacteur, testeur.
 - **Confier une tâche** : l'agent travaille dans sa propre conversation. Le panneau montre où il en est, puis son résultat.
-- **Dépenses par agent** : un arbre montre l'agent principal et tous ceux qu'il appelle, à tous les niveaux, avec leur état, leurs tokens, leur coût et leur temps de travail. Le total compte chaque agent une seule fois. Clique sur une ligne pour ouvrir la conversation de cet agent.
+- **Dépenses par agent** : un arbre montre l'agent principal et tous ceux qu'il appelle, à tous les niveaux, avec leur état, leurs tokens, leur coût et leur temps de travail. Les traits prennent la couleur de l'agent qui appelle. Le total compte chaque agent une seule fois. Clique sur une ligne pour ouvrir la conversation de cet agent.
 - **Français et anglais**, selon la langue d'OpenCode. Thèmes clair et sombre.
 
 ## Installer

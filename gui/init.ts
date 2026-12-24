@@ -1,8 +1,9 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
+import { DEFAULT_ICON, ICONS, lookOf, shown, type AgentIcon, type Look } from "./look"
 import { NAME, slug } from "./names"
 import { presence, serverName } from "./server"
-import { duration, fold, LIVE, spending, total, workedFrom, workedOnce, type Known, type Mark, type Spent, type SpentRow, type SpentSession, type SpentState } from "./spending"
+import { duration, fold, guides, LIVE, spending, total, workedFrom, workedOnce, type Guide, type Known, type Mark, type Spent, type SpentRow, type SpentSession, type SpentState } from "./spending"
 import { outcome, plain, taskTitle, type Outcome, type StoredMessage, type StoredSession } from "./tasks"
 
 type Effect = "allow" | "ask" | "deny"
@@ -11,7 +12,7 @@ type Mode = "primary" | "subagent" | "all"
 type Scope = "global" | "project"
 interface RightState { effect: Effect | "mixed"; exceptions: { action: string; resource: string; effect: Effect }[]; open?: boolean }
 interface Agent {
-  id: string; origin: "built-in" | "file" | "config" | "plugin"; scope?: Scope; description?: string; mode: Mode; model?: string; color?: string; prompt: string
+  id: string; origin: "built-in" | "file" | "config" | "plugin"; scope?: Scope; description?: string; mode: Mode; model?: string; color?: string; icon?: string; prompt: string
   rights: Record<Right, RightState>; file?: { path: string; hash: string; legacy: boolean }; also: string[]
 }
 interface Listing { agents: Agent[]; broken: { path: string; id: string; error: string }[]; folders: Record<Scope, string>; rights: Record<Right, RightState> }
@@ -29,6 +30,7 @@ interface Form {
   mode: Mode
   model: string
   color: string
+  icon: AgentIcon
   rights: Record<Right, Effect | "mixed">
   /** What it held when it opened. */
   start: string
@@ -44,11 +46,11 @@ const RIGHTS: Right[] = ["read", "edit", "shell", "web", "subagent"]
 const EFFECTS: Effect[] = ["allow", "ask", "deny"]
 const COLORS = ["#e5534b", "#f0883e", "#d4a72c", "#3fb950", "#2dbdb6", "#4493f8", "#a371f7", "#db61a2"]
 const FONT = { size: 13, lineHeight: 18 } as const
-const TEMPLATES: Record<string, { mode: Mode; color: string; rights: Partial<Record<Right, Effect>> }> = {
+const TEMPLATES: Record<string, { mode: Mode; color: string; icon: AgentIcon; rights: Partial<Record<Right, Effect>> }> = {
   // Without commands or helpers, nothing gets around "no changes".
-  reviewer: { mode: "all", color: "#4493f8", rights: { edit: "deny", shell: "deny", subagent: "deny" } },
-  writer: { mode: "all", color: "#d4a72c", rights: { shell: "deny", subagent: "deny" } },
-  tester: { mode: "all", color: "#3fb950", rights: { shell: "ask", subagent: "deny" } },
+  reviewer: { mode: "all", color: "#4493f8", icon: "eye", rights: { edit: "deny", shell: "deny", subagent: "deny" } },
+  writer: { mode: "all", color: "#d4a72c", icon: "pencil-line", rights: { shell: "deny", subagent: "deny" } },
+  tester: { mode: "all", color: "#3fb950", icon: "flask", rights: { shell: "ask", subagent: "deny" } },
 }
 const BUILT_IN = ["build", "plan", "general", "explore"]
 const MAX_TASKS = 20
@@ -70,6 +72,7 @@ export default plugin.defineWindow((ctx) => {
   const Tabs = ctx.GetService("Tabs")
   const App = ctx.GetService("App")
   const I18n = ctx.GetService("I18n")
+  const Theme = ctx.GetService("Theme")
   const changed = ctx.CreateSignal()
   const tasks = ctx.GetService("Store").Value<Task[]>("tasks", [])
   const t = (key: string, vars?: Record<string, string | number>) => I18n.T(key, vars)
@@ -172,6 +175,7 @@ export default plugin.defineWindow((ctx) => {
     }
   })
   I18n.Changed.Connect(() => changed.Fire())
+  Theme.Changed.Connect(() => changed.Fire())
 
   const agentsOf = (place: Place) => entries.get(keyOf(place))?.data?.agents ?? []
   const findAgent = (place: Place, id: string) => agentsOf(place).find((a) => a.id === id)
@@ -449,7 +453,7 @@ export default plugin.defineWindow((ctx) => {
 
   const effectsOf = (rights: Record<Right, RightState>) => Object.fromEntries(RIGHTS.map((r) => [r, rights[r].effect])) as Record<Right, Effect | "mixed">
   const exceptionsOf = (rights?: Record<Right, RightState>) => Object.fromEntries(RIGHTS.map((r) => [r, rights?.[r].exceptions ?? []])) as Record<Right, RightState["exceptions"]>
-  const snapshot = (f: Form) => JSON.stringify([nameField.Text(), descriptionField.Text(), promptField.Text(), f.scope, f.mode, f.model, f.color, f.rights])
+  const snapshot = (f: Form) => JSON.stringify([nameField.Text(), descriptionField.Text(), promptField.Text(), f.scope, f.mode, f.model, f.color, f.icon, f.rights])
 
   function openForm(place: Place, from: { editing?: Agent; copy?: Agent; template?: string }) {
     const data = entries.get(keyOf(place))?.data
@@ -462,9 +466,10 @@ export default plugin.defineWindow((ctx) => {
     nameField.SetText(from.editing ? from.editing.id : from.copy ? freeName(place, `${slug(from.copy.id)}-${t("copy.suffix")}`) : from.template ? freeName(place, t(`template.${from.template}.id`)) : "")
     descriptionField.SetText(source ? (source.description ?? "") : from.template ? t(`template.${from.template}.description`) : "")
     promptField.SetText(source ? source.prompt : from.template ? t(`template.${from.template}.prompt`) : "")
+    const look = source && lookOf(source.id, source)
     const form: Form = {
       editing: from.editing, copyOf: from.copy?.id, place,
-      scope: source?.scope ?? "global", mode: source?.mode ?? template?.mode ?? "all", model: source?.model ?? "", color: source?.color ?? template?.color ?? "",
+      scope: source?.scope ?? "global", mode: source?.mode ?? template?.mode ?? "all", model: source?.model ?? "", color: (from.editing ? from.editing.color : look?.color) ?? template?.color ?? "", icon: look?.icon ?? template?.icon ?? DEFAULT_ICON,
       rights, startRights: { ...rights }, exceptions: exceptionsOf(source?.rights), start: "", saving: false,
     }
     form.start = snapshot(form)
@@ -509,6 +514,7 @@ export default plugin.defineWindow((ctx) => {
       mode: changedOnly(f.mode, before?.mode),
       model: changedOnly(f.model || null, before?.model ?? null),
       color: changedOnly(f.color || null, before?.color ?? null),
+      icon: before && f.icon === lookOf(before.id, before).icon ? undefined : f.icon === DEFAULT_ICON ? null : f.icon,
       prompt: changedOnly(promptField.Text().trim(), before?.prompt.trim()),
       rights,
     }
@@ -553,6 +559,13 @@ export default plugin.defineWindow((ctx) => {
   const gap = (h: number) => ui.box({ h, w: "full", shrink: false })
   const short = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/)/, "~")
   const ink = (color?: string) => (color && /^#[0-9a-fA-F]{6}$/.test(color) ? ui.hex(color as `#${string}`) : "icon-weak")
+  /** The agent's color as it can be seen on this theme. */
+  const seen = (color: string) => shown(color, Theme.Resolve("bg-base"))
+  const badge = ({ icon, color }: Look, size = 22) => {
+    const c = color ? seen(color.toLowerCase()) : undefined
+    return ui.box({ w: size, h: size, radius: Math.round(size * 0.27), shrink: false, align: "center", justify: "center", fill: c ? ui.hex(c.tile) : "surface-3" }, [ui.icon(icon, { size: Math.round(size * 0.7), color: c ? ui.hex(c.ink) : "icon-base" })])
+  }
+  const lookAt = (place: Place, id: string) => lookOf(id, findAgent(place, id))
   const dot = (color: string | undefined, size = 10) => ui.box({ w: size, h: size, radius: size / 2, shrink: false, fill: ink(color) })
   const title = (value: string) => text(value, { size: 12, color: "text-muted", weight: "medium" })
 
@@ -594,7 +607,7 @@ export default plugin.defineWindow((ctx) => {
   async function newMenu(place: Place) {
     const picked = await Menu.OpenAsync({
       anchorKey: "agents-new", align: "end", minWidth: 220,
-      items: [{ id: "blank", title: t("new.blank"), icon: "plus" }, { kind: "separator" }, ...Object.keys(TEMPLATES).map((id) => ({ id, title: t(`template.${id}.title`), icon: { reviewer: "review", writer: "pencil-line", tester: "flask" }[id]! }))],
+      items: [{ id: "blank", title: t("new.blank"), icon: "plus" }, { kind: "separator" }, ...Object.keys(TEMPLATES).map((id) => ({ id, title: t(`template.${id}.title`), icon: TEMPLATES[id]!.icon }))],
     })
     if (picked) openForm(place, picked === "blank" ? {} : { template: picked })
   }
@@ -608,7 +621,7 @@ export default plugin.defineWindow((ctx) => {
         label: `${agent.id}. ${t(sub ? "task.give" : current ? "using" : "use")}`, onPress: () => use(place, agent),
       },
       [
-        ui.box({ pt: 4, shrink: false }, [dot(agent.color)]),
+        badge(lookAt(place, agent.id)),
         ui.col({ grow: 1, minW: 0, shrink: true, gap: 2 }, [
           ui.row({ w: "full", gap: 6, align: "center" }, [
             text(agent.id, { weight: "medium", truncate: true, shrink: true, minW: 0 }),
@@ -622,14 +635,14 @@ export default plugin.defineWindow((ctx) => {
     )
   }
 
-  const stateIcon = (state: SpentState) => ({
-    waiting: () => ui.icon("warning", { size: 14, color: "status-warning" }),
-    running: () => ui.loader({ size: 14 }),
-    helpers: () => ui.loader({ size: 14 }),
-    failed: () => ui.icon("circle-x", { size: 14, color: "status-danger" }),
-    stopped: () => ui.icon("stop", { size: 14, color: "icon-weak" }),
-    done: () => ui.icon("circle-check", { size: 14, color: "status-success" }),
-    idle: () => ui.icon("dash", { size: 14, color: "icon-weak" }),
+  const stateIcon = (state: SpentState, size = 12) => ({
+    waiting: () => ui.icon("warning", { size, color: "status-warning" }),
+    running: () => ui.loader({ size }),
+    helpers: () => ui.loader({ size }),
+    failed: () => ui.icon("circle-x", { size, color: "status-danger" }),
+    stopped: () => ui.icon("stop", { size, color: "icon-weak" }),
+    done: () => ui.icon("circle-check", { size, color: "status-success" }),
+    idle: () => ui.icon("dash", { size, color: "icon-weak" }),
   })[state]()
 
   const tokens = (n: number) => I18n.Number(n, { notation: "compact", maxFraction: n >= 1e6 ? 1 : 0 })
@@ -651,26 +664,52 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  function spentRow(place: Place, row: SpentRow, here: boolean, base: number) {
+  /** What an agent is doing: a sign and a word, so that it never rests on a color, the agent's or its own. */
+  const stateLine = (state: SpentState, more: string[]) => ui.row({ w: "full", gap: 4, align: "center" }, [
+    ui.box({ shrink: false }, [stateIcon(state)]),
+    text([t(`task.${state}`), ...more].join("  ·  "), { size: 11, lineHeight: 16, color: state === "waiting" ? "status-warning" : "text-faint", truncate: true, minW: 0, shrink: true }),
+  ])
+
+  const BADGE = 20
+  const THREAD = 2
+  const ROW_TOP = 8
+  /** The color of what links an agent to those it called. */
+  const threadOf = (place: Place, agent: string) => {
+    const { color } = lookAt(place, agent)
+    return color ? ui.hex(seen(color.toLowerCase()).line) : "border-strong"
+  }
+  /** One level of the tree: its line runs under the middle of the caller's icon. */
+  function guide(line: Guide["line"], fill: ReturnType<typeof threadOf>): UiNode {
+    const before = (BADGE - THREAD) / 2
+    const turn = ROW_TOP + BADGE / 2
+    if (line === "none") return ui.box({ w: BADGE - 2, shrink: false })
+    return ui.row({ w: BADGE - 2, shrink: false, align: "stretch" }, [
+      ui.box({ w: before, shrink: false }),
+      ui.col({ w: THREAD, shrink: false }, [line === "last" ? ui.box({ w: THREAD, h: turn + THREAD / 2, fill }) : ui.box({ w: THREAD, grow: 1, fill })]),
+      ...(line === "through" ? [] : [ui.col({ w: BADGE - 2 - before - THREAD, shrink: false }, [ui.box({ h: turn - THREAD / 2, shrink: false }), ui.box({ w: "full", h: THREAD, fill })])]),
+    ])
+  }
+  function spentRow(place: Place, row: SpentRow, here: boolean, beside: { guides: Guide[]; calls: boolean }) {
     const model = row.model ? modelName(place, `${row.model.providerID}/${row.model.id}${row.model.variant && row.model.variant !== "default" ? `#${row.model.variant}` : ""}`) : t("model.inherit")
     const d = row.detail
-    const depth = Math.min(row.depth - base, 6)
+    const look = lookAt(place, row.agent)
     return ui.row({
-      key: `spent-${row.id}`, w: "full", px: 10, gap: 8, align: "stretch", radius: 8, hover: "surface-hover", role: "button", focusable: true, ...(here ? { fill: "surface-selected" } : {}),
+      key: `spent-${row.id}`, w: "full", px: 10, align: "stretch", radius: 8, hover: "surface-hover", role: "button", focusable: true, ...(here ? { fill: "surface-selected" } : {}),
       label: `${row.agent}. ${row.title}. ${t(`task.${row.state}`)}. ${sums(row)}. ${t("task.open")}`,
       help: [row.title, model, t("spent.detail", { input: tokens(d.input), output: tokens(d.output + d.reasoning), cache: tokens(d.cache.read + d.cache.write) })].filter(Boolean).join("\n"),
       onPress: () => void Tabs.Open({ ...(place.server ? { server: place.server } : {}), sessionId: row.id }),
     }, [
-      ...Array.from({ length: depth }, () => ui.box({ w: 7, shrink: false, align: "end" }, [ui.box({ w: 1, h: "full", fill: "border-weak" })])),
-      ui.box({ pt: 8, shrink: false }, [stateIcon(row.state)]),
+      ...beside.guides.slice(-6).map((g) => guide(g.line, threadOf(place, g.caller))),
+      ui.col({ w: BADGE, shrink: false, align: "center" }, [ui.box({ h: ROW_TOP, shrink: false }), badge(look, BADGE), ...(beside.calls ? [ui.box({ w: THREAD, grow: 1, fill: threadOf(place, row.agent) })] : [])]),
+      ui.box({ w: 8, shrink: false }),
       ui.col({ grow: 1, minW: 0, shrink: true, py: 6 }, [
         ui.row({ w: "full", gap: 6, align: "center" }, [
           text(taskTitle(row.agent, 24), { weight: "medium", shrink: false }),
           ...(row.depth > 0 && row.title ? [text(row.title, { size: 12, color: "text-faint", truncate: true, minW: 0, shrink: true })] : []),
         ]),
-        text([t(`task.${row.state}`), model].join("  ·  "), { size: 11, lineHeight: 16, color: row.state === "waiting" ? "status-warning" : "text-faint", truncate: true }),
+        stateLine(row.state, [model]),
       ]),
-      ui.col({ shrink: false, align: "end", py: 6 }, [
+      ui.col({ shrink: false, align: "end", py: 6, pl: 8 }, [
         text(t("spent.tokens", { n: tokens(row.tokens) }), { size: 12 }),
         text(`${cost(row)}  ·  ${duration(row.ms)}`, { size: 11, lineHeight: 16, color: "text-muted" }),
       ]),
@@ -680,10 +719,11 @@ export default plugin.defineWindow((ctx) => {
     if (!rows.length) return []
     const key = rows[0]!.id
     const all = unfolded.has(key)
-    const base = rows[0]!.depth
+    const some = all ? rows : fold(rows, few)
+    const beside = guides(some)
     tick(rows)
     return [
-      ...(all ? rows : fold(rows, few)).map((r) => spentRow(place, r, r.id === here, base)),
+      ...some.map((r, i) => spentRow(place, r, r.id === here, beside[i]!)),
       ...(rows.length > few ? [ui.row({ key: `spent-more-${key}`, w: "full", px: 6 }, [ui.button({ key: `spent-all-${key}`, text: all ? t("tasks.less") : t("spent.all", { count: rows.length }), size: "small", variant: "ghost", onPress: () => { if (!unfolded.delete(key)) unfolded.add(key); changed.Fire() } })])] : []),
     ]
   }
@@ -710,16 +750,15 @@ export default plugin.defineWindow((ctx) => {
     defer(() => ensure(task.server, task.id))
     const lead: SpentState = read?.state ?? "running"
     const state: SpentState = lead === "done" && rows[0]?.state === "helpers" ? "helpers" : lead
-    const waiting = state === "waiting"
     if (rows.length === 1) tick(rows)
-    return ui.col({ key: `task-group-${task.id}`, w: "full" }, [taskHead(task, state, waiting, read, rows), ...(rows.length > 1 ? [ui.box({ w: "full", pl: 14 }, [ui.col({ w: "full" }, spentRows(task, rows, FEW_TASK_ROWS + 1))])] : [])])
+    return ui.col({ key: `task-group-${task.id}`, w: "full" }, [taskHead(task, state, read, rows), ...(rows.length > 1 ? [ui.box({ w: "full", pl: 14 }, [ui.col({ w: "full" }, spentRows(task, rows, FEW_TASK_ROWS + 1))])] : [])])
   }
-  function taskHead(task: Task, state: SpentState, waiting: boolean, read: Outcome | undefined, rows: SpentRow[]) {
+  function taskHead(task: Task, state: SpentState, read: Outcome | undefined, rows: SpentRow[]) {
     return ui.row({ key: `task-${task.id}`, w: "full", px: 10, py: 8, gap: 10, align: "start", radius: 8, hover: "surface-hover", role: "button", focusable: true, label: `${task.title}. ${t(`task.${state}`)}. ${t("task.open")}`, onPress: () => void openTaskSession(task) }, [
-      ui.box({ pt: 2, shrink: false }, [stateIcon(state)]),
+      badge(lookAt(task, task.agent)),
       ui.col({ grow: 1, minW: 0, shrink: true, gap: 2 }, [
         text(task.title, { truncate: true, minW: 0, shrink: true }),
-        text(`${task.agent}  ·  ${t(`task.${state}`)}`, { size: 11, lineHeight: 16, color: waiting ? "status-warning" : "text-faint", truncate: true }),
+        stateLine(state, [task.agent]),
         ...(rows.length ? [text(rows.length > 1 ? `${t("spent.count", { count: rows.length })}  ·  ${sums(total(rows))}` : sums(rows[0]!), { size: 11, lineHeight: 16, color: "text-muted", wrap: true, help: t("spent.total.help") })] : []),
         ...(read?.error && state === "failed" ? [hint(read.error, { maxLines: 3, color: "status-danger" })] : read?.text && state === "done" ? [hint(plain(read.text), { maxLines: 2 })] : []),
       ]),
@@ -782,8 +821,20 @@ export default plugin.defineWindow((ctx) => {
           ui.button({ key: "agents-model", text: modelName(f.place, model || undefined), size: "normal", onPress: () => void pickModel(f) }),
           ...(variants.length ? [ui.select({ key: "agents-variant", w: 150, label: t("form.variant"), value: variant || "default", options: [{ value: "default", label: t("variant.default") }, ...variants.map((v) => ({ value: v.id, label: v.id }))], onChange: (ev) => { f.model = ev.value && ev.value !== "default" ? `${model}#${ev.value}` : model; changed.Fire() } })] : []),
         ]), variants.length ? t("form.variant.help") : undefined),
-        field(t("form.color"), ui.row({ w: "full", gap: 8, align: "center" }, ["", ...COLORS, ...(f.color && !COLORS.includes(f.color.toLowerCase()) ? [f.color] : [])].map((c) =>
-          ui.box({ key: `agents-color-${c || "none"}`, w: 26, h: 26, radius: 13, pad: 4, shrink: false, border: (f.color.toLowerCase() === c.toLowerCase() ? "border-focus" : "border-weak"), borderWidth: f.color.toLowerCase() === c.toLowerCase() ? 2 : 1, hover: "surface-hover", role: "radio", focusable: true, label: c || t("color.none"), help: c || t("color.none"), onPress: () => { f.color = c; changed.Fire() } }, [c ? dot(c, 18) : ui.icon("dash", { size: 18, color: "icon-weak" })])))),
+        ui.col({ w: "full", gap: 10, shrink: false }, [
+          text(t("form.look"), { weight: "medium" }),
+          ui.row({ key: "agents-preview", w: "full", px: 10, py: 8, gap: 10, align: "center", radius: 8, border: "border-weak" }, [
+            badge({ icon: f.icon, color: f.color }, 32),
+            ui.col({ grow: 1, minW: 0, shrink: true }, [text(id || t("form.name.placeholder"), { weight: "medium", truncate: true }), hint(t(`mode.${f.mode}`), { size: 11, color: "text-faint" })]),
+          ]),
+                  ui.row({ w: "full", gap: 8, align: "center", wrap: true, role: "group", label: t("form.color") }, ["", ...COLORS, ...(f.color && !COLORS.includes(f.color.toLowerCase()) ? [f.color] : [])].map((c) =>
+          ui.box({ key: `agents-color-${c || "none"}`, w: 26, h: 26, radius: 13, pad: 4, shrink: false, border: (f.color.toLowerCase() === c.toLowerCase() ? "border-focus" : "border-weak"), borderWidth: f.color.toLowerCase() === c.toLowerCase() ? 2 : 1, hover: "surface-hover", role: "radio", selected: f.color.toLowerCase() === c.toLowerCase(), focusable: true, label: c || t("color.none"), help: c || t("color.none"), onPress: () => { f.color = c; changed.Fire() } }, [c ? dot(seen(c.toLowerCase()).line, 18) : ui.icon("dash", { size: 18, color: "icon-weak" })]))),
+          ui.row({ w: "full", gap: 6, wrap: true, role: "group", label: t("form.icon") }, ICONS.map((icon) => {
+            const on = f.icon === icon
+            const c = on && f.color ? seen(f.color.toLowerCase()) : undefined
+            return ui.box({ key: `agents-icon-${icon}`, w: 32, h: 32, radius: 8, shrink: false, align: "center", justify: "center", border: on ? "border-focus" : "border-weak", borderWidth: on ? 2 : 1, ...(c ? { fill: ui.hex(c.tile) } : {}), hover: "surface-hover", role: "radio", selected: on, focusable: true, label: t(`icon.${icon}`), help: t(`icon.${icon}`), onPress: () => { f.icon = icon; changed.Fire() } }, [ui.icon(icon, { size: 18, color: c ? ui.hex(c.ink) : on ? "icon-strong" : "icon-base" })])
+          })),
+        ]),
         ...(f.editing ? [] : [field(t("form.scope"), choice<Scope>("agents-scope", (["global", "project"] as Scope[]).map((s) => ({ id: s, label: t(`scope.${s}`) })), f.scope, (s) => (f.scope = s)), t(`scope.${f.scope}.help`))]),
         ui.col({ w: "full", gap: 10, shrink: false }, [
           text(t("form.rights"), { weight: "medium" }),
@@ -814,7 +865,7 @@ export default plugin.defineWindow((ctx) => {
       back(t("task.title"), () => go({ at: "list" })),
       gap(16),
       ui.col({ w: "full", gap: 18, shrink: false }, [
-        field(t("task.agent"), ui.select({ key: "agents-task-agent", w: "full", label: t("task.agent"), value: now.agent, options: agentsOf(now.place).map((a) => ({ value: a.id, label: a.id })), onChange: (ev) => { if (ev.value) now.agent = ev.value; changed.Fire() } }), agent && describe(agent)),
+        field(t("task.agent"), ui.row({ w: "full", gap: 8, align: "center" }, [badge(lookAt(now.place, now.agent), 28), ui.select({ key: "agents-task-agent", grow: 1, minW: 0, label: t("task.agent"), value: now.agent, options: agentsOf(now.place).map((a) => ({ value: a.id, label: a.id })), onChange: (ev) => { if (ev.value) now.agent = ev.value; changed.Fire() } })]), agent && describe(agent)),
         field(t("task.request"), ui.field({ key: "agents-task-text", w: "full", minH: 140, maxH: 360, multiline: true, editor: taskField, label: t("task.request"), placeholder: t("task.request.placeholder"), onSubmit: () => void send() }), t("task.help")),
         ...(agent ? [hint([
           t("task.model", { model: agent.model ? modelName(now.place, agent.model) : picked ? `${picked.name}${picked.variant ? ` · ${picked.variant}` : ""}` : t("model.inherit") }),
