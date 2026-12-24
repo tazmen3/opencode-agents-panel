@@ -14,7 +14,7 @@ Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher au
   <img src="docs/depenses.png" width="416" alt="Six agents d'une conversation sur trois niveaux, chacun avec sa couleur et son icône">
 </p>
 
-**[Voir la démo](docs/demo-fr.mp4)** (57 secondes, sans son)
+**[Voir la démo](docs/demo-fr.mp4)** (64 secondes, sans son)
 
 ## Fonctions
 

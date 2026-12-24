@@ -14,7 +14,7 @@ Create, edit and use your OpenCode agents from a panel, without touching files. 
   <img src="docs/spending.png" width="416" alt="Six agents of a conversation over three levels, each with its color and icon">
 </p>
 
-**[Watch the demo](docs/demo-en.mp4)** (57 seconds, no sound)
+**[Watch the demo](docs/demo-en.mp4)** (64 seconds, no sound)
 
 ## Features
 
