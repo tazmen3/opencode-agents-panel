@@ -25,6 +25,7 @@ Crée, modifie et utilise tes agents OpenCode depuis un panneau, sans toucher au
 - **Modèles prêts à l'emploi** : relecteur de code, rédacteur, testeur.
 - **Confier une tâche** : l'agent travaille dans sa propre conversation. Le panneau montre où il en est, puis son résultat.
 - **Dépenses par agent** : un arbre montre l'agent principal et tous ceux qu'il appelle, à tous les niveaux, avec leur état, leurs tokens, leur coût et leur temps de travail. Les traits prennent la couleur de l'agent qui appelle. Le total compte chaque agent une seule fois. Clique sur une ligne pour ouvrir la conversation de cet agent.
+- **Arrêter un agent en cours** : un bouton sur sa ligne l'arrête, avec tous ceux qu'il a lancés. Sa conversation reste, et l'agent qui l'a appelé est prévenu et continue.
 - **Français et anglais**, selon la langue d'OpenCode. Thèmes clair et sombre.
 
 ## Installer

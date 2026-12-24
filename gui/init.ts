@@ -98,6 +98,8 @@ export default plugin.defineWindow((ctx) => {
   let ticking = false
   /** Tasks seen at work in this window: only those are announced when they end. */
   const running = new Set<string>()
+  /** Agents being stopped, with all those they called. */
+  const stopping = new Set<string>()
   let allTasks = false
   let screen: Screen = { at: "list" }
   /** Shown beside a draft, where the app has no side panel. */
@@ -262,6 +264,28 @@ export default plugin.defineWindow((ctx) => {
   }
 
   const openTaskSession = (task: Task) => Tabs.Open({ ...(task.server ? { server: task.server } : {}), sessionId: task.id })
+
+  /** Stops an agent and all those it called. OpenCode would only stop the one: the plugin's server part does the rest. */
+  async function stop(place: Place, id: string, name: string) {
+    if (stopping.has(id)) return
+    stopping.add(id)
+    changed.Fire()
+    // Long enough for a double click to end on the button, not on what replaces it.
+    const [res] = await Promise.all([Server.RpcAsync("agents-panel", "stop", { sessionID: id }, target(place, 20)), new Promise<void>((done) => setTimeout(done, 700))])
+    const stopped = (res.json?.output ?? res.json)?.stopped as unknown
+    await growing.get(id)
+    await grow(place.server, id)
+    const handed = tasks.Get().find((x) => x.id === id)
+    if (handed) {
+      // The person knows: they stopped it.
+      if (res.ok) running.delete(id)
+      await readOutcome(handed)
+    }
+    stopping.delete(id)
+    changed.Fire()
+    if (!res.ok || typeof stopped !== "number") fail(t("stop.failed", { name }), res.status !== 0 ? t("stop.failed.help") : reason(res))
+    else if (stopped === 0) Toast.Show({ title: t("stop.late", { name }) })
+  }
 
   // Spending ----------------------------------------------------------------------------------------
 
@@ -441,8 +465,9 @@ export default plugin.defineWindow((ctx) => {
       await grow(task.server, task.id)
       if (outcomes.get(task.id) !== now || LIVE.includes(rowsOf(task, task.id)[0]?.state ?? "done")) return
     }
-    if (!running.delete(task.id) || Sessions.Routed()?.id === task.id) return
-    Toast.Show({ title: t(`task.toast.${now.state}`, { name: task.agent }), description: task.title, variant: now.state === "failed" ? "error" : now.state === "done" ? "success" : "default", duration: 10, actions: [{ label: t("task.open"), run: () => void openTaskSession(task) }] })
+    if (stopping.has(task.id) || !running.delete(task.id) || Sessions.Routed()?.id === task.id) return
+    const ended = now.state === "done" && rowsOf(task, task.id)[0]?.state === "stopped" ? "stopped" : now.state
+    Toast.Show({ title: t(`task.toast.${ended}`, { name: task.agent }), description: task.title, variant: ended === "failed" ? "error" : ended === "done" ? "success" : "default", duration: 10, actions: [{ label: t("task.open"), run: () => void openTaskSession(task) }] })
   }
   const follow = () => {
     for (const task of tasks.Get()) void readOutcome(task)
@@ -665,11 +690,17 @@ export default plugin.defineWindow((ctx) => {
   }
 
   /** What an agent is doing: a sign and a word, so that it never rests on a color, the agent's or its own. */
-  const stateLine = (state: SpentState, more: string[]) => ui.row({ w: "full", gap: 4, align: "center" }, [
-    ui.box({ shrink: false }, [stateIcon(state)]),
-    text([t(`task.${state}`), ...more].join("  ·  "), { size: 11, lineHeight: 16, color: state === "waiting" ? "status-warning" : "text-faint", truncate: true, minW: 0, shrink: true }),
+  const stateLine = (state: SpentState, more: string[], ending = false) => ui.row({ w: "full", gap: 4, align: "center" }, [
+    ui.box({ shrink: false }, [stateIcon(ending ? "running" : state)]),
+    text([t(ending ? "stop.now" : `task.${state}`), ...more].join("  ·  "), { size: 11, lineHeight: 16, color: state === "waiting" && !ending ? "status-warning" : "text-faint", truncate: true, minW: 0, shrink: true }),
   ])
+  /** For an agent at work only. Never disabled: a press on it would then reach the row and open the conversation. */
+  const stopButton = (place: Place, id: string, name: string, state: SpentState, ending: boolean, where = "spent"): UiNode[] => !LIVE.includes(state) || !Server.CanWrite() ? [] : [
+    ui.iconButton({ key: `${where}-stop-${id}`, icon: "stop", color: "icon-base", label: t("stop", { name }), help: t("stop", { name }), size: "small", opacity: ending ? 0.4 : 1, onPress: () => void stop(place, id, name) }),
+  ]
 
+  /** Room at the right of the tree for the stop buttons, on every row while one works: the figures stay in line. */
+  const STOPS = 24
   const BADGE = 20
   const THREAD = 2
   const ROW_TOP = 8
@@ -689,12 +720,12 @@ export default plugin.defineWindow((ctx) => {
       ...(line === "through" ? [] : [ui.col({ w: BADGE - 2 - before - THREAD, shrink: false }, [ui.box({ h: turn - THREAD / 2, shrink: false }), ui.box({ w: "full", h: THREAD, fill })])]),
     ])
   }
-  function spentRow(place: Place, row: SpentRow, here: boolean, beside: { guides: Guide[]; calls: boolean }) {
+  function spentRow(place: Place, row: SpentRow, here: boolean, beside: { guides: Guide[]; calls: boolean }, ending: boolean, stops: boolean) {
     const model = row.model ? modelName(place, `${row.model.providerID}/${row.model.id}${row.model.variant && row.model.variant !== "default" ? `#${row.model.variant}` : ""}`) : t("model.inherit")
     const d = row.detail
     const look = lookAt(place, row.agent)
     return ui.row({
-      key: `spent-${row.id}`, w: "full", px: 10, align: "stretch", radius: 8, hover: "surface-hover", role: "button", focusable: true, ...(here ? { fill: "surface-selected" } : {}),
+      key: `spent-${row.id}`, w: "full", pl: 10, pr: stops ? 2 : 10, align: "stretch", radius: 8, hover: "surface-hover", role: "button", focusable: true, ...(here ? { fill: "surface-selected" } : {}),
       label: `${row.agent}. ${row.title}. ${t(`task.${row.state}`)}. ${sums(row)}. ${t("task.open")}`,
       help: [row.title, model, t("spent.detail", { input: tokens(d.input), output: tokens(d.output + d.reasoning), cache: tokens(d.cache.read + d.cache.write) })].filter(Boolean).join("\n"),
       onPress: () => void Tabs.Open({ ...(place.server ? { server: place.server } : {}), sessionId: row.id }),
@@ -704,16 +735,26 @@ export default plugin.defineWindow((ctx) => {
       ui.box({ w: 8, shrink: false }),
       ui.col({ grow: 1, minW: 0, shrink: true, py: 6 }, [
         ui.row({ w: "full", gap: 6, align: "center" }, [
-          text(taskTitle(row.agent, 24), { weight: "medium", shrink: false }),
-          ...(row.depth > 0 && row.title ? [text(row.title, { size: 12, color: "text-faint", truncate: true, minW: 0, shrink: true })] : []),
+          text(taskTitle(row.agent, 24), { weight: "medium", truncate: true, minW: 0, shrink: true }),
+          ...(row.depth > 0 && row.title ? [text(row.title, { size: 12, color: "text-faint", truncate: true, w: 0, grow: 1, minW: 0 })] : []),
         ]),
-        stateLine(row.state, [model]),
+        stateLine(row.state, [model], ending),
       ]),
       ui.col({ shrink: false, align: "end", py: 6, pl: 8 }, [
         text(t("spent.tokens", { n: tokens(row.tokens) }), { size: 12 }),
         text(`${cost(row)}  ·  ${duration(row.ms)}`, { size: 11, lineHeight: 16, color: "text-muted" }),
       ]),
+      ...(stops ? [ui.col({ w: STOPS, ml: 4, shrink: false, align: "center", justify: "center", onPress: () => {} }, stopButton(place, row.id, row.agent, row.state, ending))] : []),
     ])
+  }
+  const canStop = (rows: readonly SpentRow[]) => Server.CanWrite() && rows.some((r) => LIVE.includes(r.state))
+  /** Itself, or an agent that called it. */
+  const isStopping = (id: string | null | undefined): boolean => {
+    for (let i = 0; id && stopping.size && i < 50; i++) {
+      if (stopping.has(id)) return true
+      id = known.get(id)?.session.parentID
+    }
+    return false
   }
   function spentRows(place: Place, rows: SpentRow[], few: number, here?: string): UiNode[] {
     if (!rows.length) return []
@@ -721,9 +762,10 @@ export default plugin.defineWindow((ctx) => {
     const all = unfolded.has(key)
     const some = all ? rows : fold(rows, few)
     const beside = guides(some)
+    const stops = canStop(rows)
     tick(rows)
     return [
-      ...some.map((r, i) => spentRow(place, r, r.id === here, beside[i]!)),
+      ...some.map((r, i) => spentRow(place, r, r.id === here, beside[i]!, LIVE.includes(r.state) && isStopping(r.id), stops)),
       ...(rows.length > few ? [ui.row({ key: `spent-more-${key}`, w: "full", px: 6 }, [ui.button({ key: `spent-all-${key}`, text: all ? t("tasks.less") : t("spent.all", { count: rows.length }), size: "small", variant: "ghost", onPress: () => { if (!unfolded.delete(key)) unfolded.add(key); changed.Fire() } })])] : []),
     ]
   }
@@ -735,7 +777,7 @@ export default plugin.defineWindow((ctx) => {
     const sum = total(rows)
     return [
       gap(14), title(t("section.spent")), gap(4),
-      ...(rows.length > 1 ? [ui.row({ key: "spent-total", w: "full", px: 10, py: 6, gap: 8, justify: "between", help: t("spent.total.help") }, [
+      ...(rows.length > 1 ? [ui.row({ key: "spent-total", w: "full", pl: 10, pr: canStop(rows) ? STOPS + 6 : 10, py: 6, gap: 8, justify: "between", help: t("spent.total.help") }, [
         ui.col({ shrink: false }, [text(t("spent.sum"), { weight: "medium" }), hint(t("spent.count", { count: rows.length }), { size: 11 })]),
         ui.col({ shrink: false, align: "end" }, [text(t("spent.tokens", { n: tokens(sum.tokens) }), { weight: "medium" }), text(`${cost(sum)}  ·  ${duration(sum.ms)}`, { size: 11, lineHeight: 16 })]),
       ])] : []),
@@ -749,19 +791,21 @@ export default plugin.defineWindow((ctx) => {
     const rows = rowsOf(task, task.id)
     defer(() => ensure(task.server, task.id))
     const lead: SpentState = read?.state ?? "running"
-    const state: SpentState = lead === "done" && rows[0]?.state === "helpers" ? "helpers" : lead
+    const state: SpentState = lead === "done" && (rows[0]?.state === "helpers" || rows[0]?.state === "stopped") ? rows[0].state : lead
     if (rows.length === 1) tick(rows)
     return ui.col({ key: `task-group-${task.id}`, w: "full" }, [taskHead(task, state, read, rows), ...(rows.length > 1 ? [ui.box({ w: "full", pl: 14 }, [ui.col({ w: "full" }, spentRows(task, rows, FEW_TASK_ROWS + 1))])] : [])])
   }
   function taskHead(task: Task, state: SpentState, read: Outcome | undefined, rows: SpentRow[]) {
+    const ending = LIVE.includes(state) && isStopping(task.id)
     return ui.row({ key: `task-${task.id}`, w: "full", px: 10, py: 8, gap: 10, align: "start", radius: 8, hover: "surface-hover", role: "button", focusable: true, label: `${task.title}. ${t(`task.${state}`)}. ${t("task.open")}`, onPress: () => void openTaskSession(task) }, [
       badge(lookAt(task, task.agent)),
       ui.col({ grow: 1, minW: 0, shrink: true, gap: 2 }, [
         text(task.title, { truncate: true, minW: 0, shrink: true }),
-        stateLine(state, [task.agent]),
+        stateLine(state, [task.agent], ending),
         ...(rows.length ? [text(rows.length > 1 ? `${t("spent.count", { count: rows.length })}  ·  ${sums(total(rows))}` : sums(rows[0]!), { size: 11, lineHeight: 16, color: "text-muted", wrap: true, help: t("spent.total.help") })] : []),
         ...(read?.error && state === "failed" ? [hint(read.error, { maxLines: 3, color: "status-danger" })] : read?.text && state === "done" ? [hint(plain(read.text), { maxLines: 2 })] : []),
       ]),
+      ...stopButton(task, task.id, task.agent, state, ending, "task"),
       ui.button({ key: `task-hide-${task.id}`, icon: "close-small", label: t("task.hide"), help: t("task.hide"), size: "small", variant: "ghost", onPress: () => { tasks.Set(tasks.Get().filter((x) => x.id !== task.id)); changed.Fire() } }),
     ])
   }

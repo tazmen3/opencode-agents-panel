@@ -25,6 +25,7 @@ Create, edit and use your OpenCode agents from a panel, without touching files. 
 - **Ready-made templates**: code reviewer, writer, tester.
 - **Hand over a task**: the agent works in its own conversation. The panel shows how it is going, then its result.
 - **Spending per agent**: a tree shows the main agent and every agent it calls, at every level, with state, tokens, cost and working time. Lines take the color of the calling agent. The total counts each agent once. Click a row to open that agent's conversation.
+- **Stop an agent at work**: a button on its row stops it, along with every agent it started. Its conversation stays, and the agent that called it is told and goes on.
 - **English and French**, following OpenCode's language. Light and dark themes.
 
 ## Install

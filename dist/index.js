@@ -8624,6 +8624,90 @@ async function remove(place, path, hash) {
   return { backup: kept };
 }
 
+// src/stop.ts
+var LIMIT = 1e4;
+var AFTER = 2e3;
+var QUIET = 150;
+var pause = (ms) => new Promise((done) => setTimeout(done, ms));
+var Stopper = class {
+  #held = /* @__PURE__ */ new Map();
+  #running = /* @__PURE__ */ new Map();
+  #sessions;
+  constructor(sessions) {
+    this.#sessions = sessions;
+  }
+  /** How many agents it stopped: none when they had just finished. */
+  stop(id) {
+    const now = this.#running.get(id);
+    if (now) return now;
+    const work = this.#stop(id).finally(() => this.#running.delete(id));
+    this.#running.set(id, work);
+    return work;
+  }
+  async #stop(top) {
+    await this.#sessions.get(top);
+    const halt = { until: Infinity };
+    const end = Date.now() + LIMIT;
+    const stopped = /* @__PURE__ */ new Set();
+    const mine = /* @__PURE__ */ new Set();
+    let news = false;
+    const visit2 = async (id, above) => {
+      if (!mine.has(id)) news = true;
+      mine.add(id);
+      this.#held.set(id, halt);
+      const line = /* @__PURE__ */ new Set([...above, id]);
+      const below = async () => {
+        const all = (await this.#sessions.children(id)).filter((x) => !line.has(x));
+        await Promise.all(all.map((x) => visit2(x, line)));
+      };
+      await below();
+      if (await this.#sessions.interrupt(id)) {
+        news = true;
+        stopped.add(id);
+      }
+    };
+    try {
+      do {
+        if (Date.now() > end) throw new Error("still running");
+        news = false;
+        await visit2(top, /* @__PURE__ */ new Set());
+        await pause(QUIET);
+      } while (news);
+      return stopped.size;
+    } finally {
+      halt.until = Date.now() + AFTER;
+      setTimeout(() => {
+        for (const id of mine) if (this.#held.get(id) === halt) this.#held.delete(id);
+      }, AFTER).unref?.();
+    }
+  }
+  async #haltOf(id) {
+    if (!this.#held.size) return void 0;
+    let halt = this.#held.get(id);
+    if (!halt) {
+      const parent = (await this.#sessions.get(id).catch(() => void 0))?.parentID;
+      halt = parent ? this.#held.get(parent) : void 0;
+      if (halt) this.#held.set(id, halt);
+    }
+    return halt && halt.until > Date.now() ? halt : void 0;
+  }
+  /** Before an agent asks its model: one that is being stopped waits here to be interrupted. */
+  async step(id) {
+    for (; ; ) {
+      const halt = await this.#haltOf(id);
+      if (!halt) return;
+      if (halt.until !== Infinity) void this.#sessions.interrupt(id).catch(() => {
+      });
+      await pause(QUIET);
+    }
+  }
+  /** The person writes to an agent just stopped: it works again. */
+  prompted(id) {
+    const halt = this.#held.get(id);
+    if (halt && halt.until !== Infinity) halt.until = 0;
+  }
+};
+
 // src/index.ts
 var object = { type: "object", additionalProperties: true };
 var rejected = { rejected: { type: "object", properties: { reason: { type: "string" } }, additionalProperties: true } };
@@ -8642,7 +8726,8 @@ var AgentsPanel = Rpc.define({
       output: object,
       errors: rejected
     },
-    remove: { input: { type: "object", properties: { path: text, hash: text }, required: ["path", "hash"], additionalProperties: false }, output: object, errors: rejected }
+    remove: { input: { type: "object", properties: { path: text, hash: text }, required: ["path", "hash"], additionalProperties: false }, output: object, errors: rejected },
+    stop: { input: { type: "object", properties: { sessionID: text }, required: ["sessionID"], additionalProperties: false }, output: object, errors: rejected }
   },
   events: {}
 });
@@ -8698,6 +8783,22 @@ var index_default = Plugin.define({
       }
       return false;
     };
+    const stopper = new Stopper({
+      get: (sessionID) => ctx.session.get({ sessionID }),
+      children: async (parentID) => {
+        const ids = [];
+        for (let cursor, i = 0; i < 20; i++) {
+          const page = await ctx.session.list({ parentID, limit: 100, ...cursor ? { cursor } : {} });
+          ids.push(...page.data.map((x) => x.id));
+          cursor = page.cursor?.next ?? void 0;
+          if (page.data.length < 100 || !cursor) break;
+        }
+        return ids;
+      },
+      interrupt: async (sessionID) => (await ctx.session.interrupt({ sessionID })).interrupted
+    });
+    await ctx.session.hook("experimental.step", (step) => stopper.step(step.sessionID));
+    await ctx.session.hook("prompt", (prompt) => stopper.prompted(prompt.sessionID));
     await ctx.rpc.register(AgentsPanel, {
       list: async () => {
         const [agents, files, config] = await Promise.all([live(), scan(place), configured(place)]);
@@ -8732,6 +8833,13 @@ var index_default = Plugin.define({
           return { ...done };
         } catch (error) {
           return context.error("rejected", error instanceof Error ? error.message : String(error), { reason: refuse(error) });
+        }
+      },
+      stop: async (raw, context) => {
+        try {
+          return { stopped: await stopper.stop(raw.sessionID) };
+        } catch (error) {
+          return context.error("rejected", error instanceof Error ? error.message : String(error), { reason: "failed" });
         }
       }
     });

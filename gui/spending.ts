@@ -51,10 +51,10 @@ export function spending(root: string, known: ReadonlyMap<string, Known>, now: n
   for (const { session } of known.values()) if (session.parentID) children.set(session.parentID, [...(children.get(session.parentID) ?? []), session])
   const rows: SpentRow[] = []
   const seen = new Set<string>()
-  /** Whether something under it still works. */
-  const visit = (id: string, depth: number): boolean => {
+  /** Whether something in this branch still works, and when it was last stopped. */
+  const visit = (id: string, depth: number): { busy: boolean; stopped: number } => {
     const it = known.get(id)
-    if (!it || seen.has(id)) return false
+    if (!it || seen.has(id)) return { busy: false, stopped: 0 }
     seen.add(id)
     const { session, active, pending } = it
     const tokens = countTokens(session.tokens)
@@ -65,11 +65,18 @@ export function spending(root: string, known: ReadonlyMap<string, Known>, now: n
     }
     rows.push(row)
     let busy = false
-    for (const child of (children.get(id) ?? []).sort((a, b) => a.time.created - b.time.created)) busy = visit(child.id, depth + 1) || busy
+    let stopped = 0
+    for (const child of (children.get(id) ?? []).sort((a, b) => a.time.created - b.time.created)) {
+      const below = visit(child.id, depth + 1)
+      busy ||= below.busy
+      stopped = Math.max(stopped, below.stopped)
+    }
     const { busy: began, idle } = session.time
     const cutOff = began !== undefined && (idle === undefined || began > idle)
     row.state = active ? (pending > 0 ? "waiting" : "running") : busy ? "helpers" : cutOff || session.outcome === "interrupted" ? "stopped" : session.outcome === "failed" ? "failed" : session.outcome === "succeeded" ? "done" : "idle"
-    return active || busy
+    // A helper that ends wakes its caller. One stopped since the caller's last run means the caller, at rest, was stopped with it.
+    if (row.state === "done" && stopped > (idle ?? Infinity)) row.state = "stopped"
+    return { busy: active || busy, stopped: row.state !== "stopped" ? 0 : Math.max(stopped, idle ?? 0) }
   }
   visit(root, 0)
   return rows

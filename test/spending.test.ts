@@ -61,3 +61,11 @@ test("many agents: the ones at work stay in view, with the agents above them", (
 test("durations", () => {
   assert.deepEqual([0, 45_900, 185_000, 7_440_000].map(duration), ["0 s", "45 s", "3 min 05 s", "2 h 04 min"])
 })
+
+test("an agent at rest whose helpers were stopped was stopped with them, unless it went on afterwards", () => {
+  const time = (busy: number, idle: number) => ({ time: { created: 0, busy, idle } })
+  const state = (...all: [string, Known][]) => spending("root", new Map(all), 9000, priced).map((r) => r.state)
+  const over = (idle: number) => ({ ...time(1, idle), outcome: "interrupted" })
+  assert.deepEqual(state(make("root", undefined, { ...time(1, 100), outcome: "succeeded" }), make("a", "root", { ...time(1, 90), outcome: "succeeded" }), make("b", "a", over(500))), ["stopped", "stopped", "stopped"])
+  assert.deepEqual(state(make("root", undefined, { ...time(600, 700), outcome: "succeeded" }), make("a", "root", over(500))), ["done", "stopped"])
+})

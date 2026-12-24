@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin"
 import { Rpc } from "@opencode/plugin/rpc"
 import { RIGHT_IDS, rightState, surroundings, type Right, type RightState, type Rule } from "./permissions.ts"
 import { BUILT_IN, configured, folderFor, globalDir, Refused, remove, save, scan, type AgentFile, type Live, type Place, type Save, type Scope } from "./store.ts"
+import { Stopper } from "./stop.ts"
 
 const object = { type: "object", additionalProperties: true } as const
 const rejected = { rejected: { type: "object", properties: { reason: { type: "string" } }, additionalProperties: true } } as const
@@ -21,6 +22,7 @@ export const AgentsPanel = Rpc.define({
       errors: rejected,
     },
     remove: { input: { type: "object", properties: { path: text, hash: text }, required: ["path", "hash"], additionalProperties: false }, output: object, errors: rejected },
+    stop: { input: { type: "object", properties: { sessionID: text }, required: ["sessionID"], additionalProperties: false }, output: object, errors: rejected },
   },
   events: {},
 })
@@ -110,6 +112,22 @@ export default Plugin.define({
       }
       return false
     }
+    const stopper = new Stopper({
+      get: (sessionID) => ctx.session.get({ sessionID }),
+      children: async (parentID) => {
+        const ids: string[] = []
+        for (let cursor: string | undefined, i = 0; i < 20; i++) {
+          const page = await ctx.session.list({ parentID, limit: 100, ...(cursor ? { cursor } : {}) })
+          ids.push(...page.data.map((x) => x.id))
+          cursor = page.cursor?.next ?? undefined
+          if (page.data.length < 100 || !cursor) break
+        }
+        return ids
+      },
+      interrupt: async (sessionID) => (await ctx.session.interrupt({ sessionID })).interrupted,
+    })
+    await ctx.session.hook("experimental.step", (step) => stopper.step(step.sessionID))
+    await ctx.session.hook("prompt", (prompt) => stopper.prompted(prompt.sessionID))
     await ctx.rpc.register(AgentsPanel, {
       list: async () => {
         const [agents, files, config] = await Promise.all([live(), scan(place), configured(place)])
@@ -144,6 +162,13 @@ export default Plugin.define({
           return { ...done }
         } catch (error) {
           return context.error("rejected", error instanceof Error ? error.message : String(error), { reason: refuse(error) })
+        }
+      },
+      stop: async (raw, context) => {
+        try {
+          return { stopped: await stopper.stop((raw as { sessionID: string }).sessionID) }
+        } catch (error) {
+          return context.error("rejected", error instanceof Error ? error.message : String(error), { reason: "failed" })
         }
       },
     })
