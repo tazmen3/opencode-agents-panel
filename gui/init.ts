@@ -1,6 +1,7 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import { NAME, slug } from "./names"
+import { presence, serverName } from "./server"
 import { duration, fold, LIVE, spending, total, workedFrom, workedOnce, type Known, type Mark, type Spent, type SpentRow, type SpentSession, type SpentState } from "./spending"
 import { outcome, plain, taskTitle, type Outcome, type StoredMessage, type StoredSession } from "./tasks"
 
@@ -58,6 +59,7 @@ const FEW_TASK_ROWS = 4
 
 export default plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server")
+  const Servers = ctx.GetService("Servers")
   const Sessions = ctx.GetService("Sessions")
   const Composer = ctx.GetService("Composer")
   const Models = ctx.GetService("Models")
@@ -102,10 +104,42 @@ export default plugin.defineWindow((ctx) => {
     screen = next
     changed.Fire()
   }
+  /** Events of every server. A panel that comes from a remote server may only follow that one, and only ever shows it. */
+  const events = (prefix: string) => {
+    try {
+      return Server.OnEvent(prefix, { allServers: true })
+    } catch {
+      return Server.OnEvent(prefix)
+    }
+  }
   const keyOf = (p: Place) => `${p.server ?? ""}\n${p.directory}`
   const target = (p: Place, timeout = 15) => ({ ...(p.server ? { server: p.server } : {}), directory: p.directory, timeout })
 
   // Reading -----------------------------------------------------------------------------------------
+
+  /** An error that names the place's server when it has a name. */
+  function blame(key: "error.absent" | "error.down", place: Place): string {
+    const id = place.server ?? Servers.Current()
+    const name = serverName(Servers.List().find((s) => s.key === id)?.name)
+    return name ? t(key, { server: name }) : t(`${key}.unnamed`)
+  }
+  /** The agents, or why they cannot be read. */
+  async function read(place: Place): Promise<Listing | string> {
+    for (let tries = 0; ; tries++) {
+      const list = await Server.RpcAsync("agents-panel", "list", {}, target(place))
+      const data = (list.json?.output ?? list.json) as Listing | undefined
+      if (list.ok && Array.isArray(data?.agents)) return data
+      // Restarting OpenCode only brings back the server it runs itself.
+      if (list.status === 0 && (place.server ?? Servers.Current() ?? "local") !== "local") return blame("error.down", place)
+      if (list.json?.type !== "rpc.unavailable") return t("error.load")
+      // The plugin is not there, or not yet: a server answers this too while it starts.
+      const plugins = await Server.RequestAsync("GET", "/api/plugin", null, target(place))
+      const found = presence(plugins.json)
+      if (found === "absent") return blame("error.absent", place)
+      if (found === "unknown" || tries >= (found === "loading" ? 40 : 2)) return t("error.load")
+      await new Promise<void>((done) => setTimeout(done, 250))
+    }
+  }
 
   async function load(place: Place, force = false) {
     const key = keyOf(place)
@@ -115,12 +149,11 @@ export default plugin.defineWindow((ctx) => {
     entries.set(key, entry)
     changed.Fire()
     const [list, models] = await Promise.all([
-      Server.RpcAsync("agents-panel", "list", {}, target(place)),
+      read(place),
       Server.RequestAsync("GET", "/api/model", null, target(place)),
     ])
-    const data = (list.json?.output ?? list.json) as Listing | undefined
-    if (list.ok && Array.isArray(data?.agents)) entry.data = data
-    else entry.error = t("error.load")
+    if (typeof list === "string") entry.error = list
+    else entry.data = list
     if (models.ok && Array.isArray(models.json?.data)) {
       const all = models.json.data as Model[]
       entry.models = all.filter((m) => m.enabled !== false)
@@ -132,7 +165,7 @@ export default plugin.defineWindow((ctx) => {
     changed.Fire()
   }
   /** OpenCode says when it has read its agents again. */
-  Server.OnEvent("agent.updated", { allServers: true }).Connect((event) => {
+  events("agent.updated").Connect((event) => {
     for (const [key, entry] of entries) if (!event.directory || key.endsWith(`\n${event.directory}`)) {
       const [server, directory] = key.split("\n") as [string, string]
       if (!entry.loading) void load({ server: server || undefined, directory }, true)
@@ -332,7 +365,7 @@ export default plugin.defineWindow((ctx) => {
     return undefined
   }
   for (const prefix of ["session.created", "session.usage.updated", "session.execution.", "session.agent.selected", "session.model.selected", "session.renamed", "session.deleted", "permission.", "form."])
-    Server.OnEvent(prefix, { allServers: true }).Connect(async (event) => {
+    events(prefix).Connect(async (event) => {
       const data = event.data as { sessionID?: string; parentID?: string; cost?: number; tokens?: SpentSession["tokens"] } | undefined
       const id = data?.sessionID
       if (!id) return
