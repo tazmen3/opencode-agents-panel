@@ -2,7 +2,7 @@
 
 [Français](README.fr.md)
 
-Create, edit and use your OpenCode agents from a panel, without touching files. Works with local and hosted models.
+An OpenCode plugin to create, edit and use your agents from a panel, without touching files. Works with local and hosted models.
 
 <p>
   <img src="docs/panel.png" width="800" alt="The Agents panel beside a conversation">
